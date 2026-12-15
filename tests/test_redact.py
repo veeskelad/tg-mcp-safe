@@ -64,3 +64,11 @@ def test_file_name_slug_is_not_token():
 def test_mixed_tokens_with_separators_still_caught():
     assert "random_token" in redact.detect("ключ 4f8a9c2E-1b7d-4e3F-9a0b-7c6d5e4f3a2B для api")
     assert "random_token" in redact.detect("токен aB3dE5fG7hJ9-kL2mN4pQ6rS8tV0wX вот")
+
+
+def test_sql_keyword_after_label_is_not_secret():
+    # 15.12.2026: «token IS NOT NULL» в условии индекса маскировался как labeled_secret
+    assert redact.detect("WHERE delete_date IS NULL AND token IS NOT NULL AND user_name IS NOT NULL") == []
+    assert redact.detect("password: null") == []
+    assert "labeled_secret" in redact.detect("token is Xk9pQ2mZ")
+    assert "labeled_secret" in redact.detect("пароль: hunter2nott")

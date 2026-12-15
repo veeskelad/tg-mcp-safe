@@ -60,7 +60,9 @@ _PATTERNS: list[tuple[str, re.Pattern, int]] = [
     # «пароль: x», «token = y», «API key — z»
     ("labeled_secret", re.compile(
         r"(?i)(?<![\w])(?:пароль|парол[ья]|password|passwd|pwd|pass|secret|секрет|token|токен|api[ _-]?key|apikey|access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ(?: api)?|pin|пин|cvv|cvc|seed|мнемоник\w*|session[ _-]?string)"
-        r"\s*(?:[:=]|—|–|-\s|is\s|это\s)\s*[\"'`]?([^\s\"'`]{3,})"), 1),
+        r"\s*(?:[:=]|—|–|-\s|is\s|это\s)\s*[\"'`]?"
+        # «token IS NOT NULL», «password: null»: слово, а не значение
+        r"(?!(?:not|null|true|false|none|undefined|empty|missing|required|set|valid|invalid|expired)\b)([^\s\"'`]{3,})"), 1),
     # Коды входа и OTP: число рядом со словом «код».
     ("login_code", re.compile(
         r"(?i)(?<![\w])(?:код\w*|code|otp|2fa|pin|пин|verification|подтверждени\w*|login|вход\w*)[^\d\n]{0,40}?\b(\d(?:[ -]?\d){4,7})\b"), 1),
