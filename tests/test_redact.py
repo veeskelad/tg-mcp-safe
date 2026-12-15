@@ -53,3 +53,14 @@ def test_homoglyph():
 def test_invisible_chars():
     t = GL[:5] + "​" + GL[5:]
     assert redact.detect(t)
+
+
+def test_file_name_slug_is_not_token():
+    # имя файла из слов через дефис (14.12.2026: get_media_content отказал на .md с индексами)
+    assert redact.detect("DEV-7421-indeksy-na-prod.md") == []
+    assert redact.detect("Report-2026-12-14-Final_Version.pdf") == []
+
+
+def test_mixed_tokens_with_separators_still_caught():
+    assert "random_token" in redact.detect("ключ 4f8a9c2E-1b7d-4e3F-9a0b-7c6d5e4f3a2B для api")
+    assert "random_token" in redact.detect("токен aB3dE5fG7hJ9-kL2mN4pQ6rS8tV0wX вот")

@@ -110,7 +110,21 @@ def _looks_random(tok: str) -> bool:
     classes = sum(bool(re.search(p, t)) for p in (r"[a-z]", r"[A-Z]", r"\d"))
     if classes < 3:
         return False
+    if _is_slug(t):
+        return False
     return _entropy(t) >= 3.6
+
+
+_SLUG_PART = re.compile(r"[a-z]+|[A-Z][a-z]*|[A-Z]+|\d+")
+
+
+def _is_slug(t: str) -> bool:
+    """Имя файла или ветки из слов через - _ . («DEV-7421-indeksy-na-prod.md»): части короткие и каждая
+    целиком буквы одного регистра, слово с заглавной или число. У токенов части длинные или смешанные (UUID, base64)."""
+    parts = [x for x in re.split(r"[-_.~]+", t) if x]
+    if len(parts) < 3 or max(len(x) for x in parts) > 16:
+        return False
+    return all(_SLUG_PART.fullmatch(x) for x in parts)
 
 
 # Пароль без подписи: подпись на своей строке, пара «почта + пароль», строка из одного «парольного» слова.
