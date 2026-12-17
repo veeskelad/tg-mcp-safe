@@ -99,6 +99,11 @@ def media(msg: Any) -> dict | None:
     if isinstance(m, (types.MessageMediaGeo, types.MessageMediaGeoLive, types.MessageMediaVenue)):
         g = m.geo
         return {"type": "geo", "lat": getattr(g, "lat", None), "long": getattr(g, "long", None), "title": getattr(m, "title", None)}
+    if isinstance(m, types.MessageMediaStory):
+        d = {"type": "story", "peer_id": utils.get_peer_id(m.peer) if m.peer else None, "story_id": m.id}
+        if m.via_mention:
+            d["mention"] = True
+        return d
     return {"type": type(m).__name__.replace("MessageMedia", "").lower()}
 
 
@@ -158,6 +163,8 @@ def message(msg: Any, *, with_sender: bool = True) -> dict | None:
             d["topic_id"] = r.reply_to_top_id
         elif getattr(r, "forum_topic", False):
             d["topic_id"] = r.reply_to_msg_id
+    if isinstance(r, types.MessageReplyStoryHeader):
+        d["reply_to_story"] = {"peer_id": utils.get_peer_id(r.peer), "story_id": r.story_id}
     fwd = getattr(msg, "fwd_from", None)
     if fwd is not None:
         d["forwarded"] = {"from_id": utils.get_peer_id(fwd.from_id) if fwd.from_id else None, "from_name": fwd.from_name, "date": fwd.date}

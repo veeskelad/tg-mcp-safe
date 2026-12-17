@@ -97,3 +97,27 @@ def check_outgoing(*texts: Any, field: str = "текст") -> None:
             kinds.update(redact.detect(str(t)))
     if kinds:
         raise GuardError("outgoing_secret", f"{field}: найдены креды ({', '.join(sorted(kinds))}) — отправка запрещена")
+
+
+def story_texts(story: Any) -> Iterable[str]:
+    """Текст сторис, который мог бы увидеть агент: подпись, ссылки и подписи областей."""
+    cap = getattr(story, "caption", None)
+    if isinstance(cap, str) and cap:
+        yield cap
+    for e in getattr(story, "entities", None) or []:
+        url = getattr(e, "url", None)
+        if isinstance(url, str):
+            yield url
+    for a in getattr(story, "media_areas", None) or []:
+        for attr in ("url", "title"):
+            v = getattr(a, attr, None)
+            if isinstance(v, str):
+                yield v
+
+
+def deny_story_if_sensitive(story: Any, action: str) -> None:
+    """Сторис с кредами в подписи или ссылках не отдаётся файлом и картинкой."""
+    if story is None:
+        raise GuardError("not_found", "сторис не найдена")
+    if any(redact.detect(t) for t in story_texts(story) if t):
+        raise GuardError("sensitive_story", f"{action}: в сторис найдены креды — запрещено")

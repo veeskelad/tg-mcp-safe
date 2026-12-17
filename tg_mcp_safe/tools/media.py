@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -12,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from mcp.types import ImageContent, TextContent
-from telethon import functions, types
+from telethon import functions, types, utils
 
-from .. import app
+from .. import app, video
 from ..app import Rich, client, tool
 from ..guard import redact
 from ..guard.files import _TEXT_EXT
@@ -114,6 +115,10 @@ async def download_media(chat_id: int | str, message_id: int, file_path: str | N
     deny_if_sensitive(msg, "download_media")
     if not getattr(msg, "media", None):
         raise GuardError("no_media", "в сообщении нет медиа")
+    if isinstance(msg.media, types.MessageMediaStory):
+        from . import stories
+        peer_id, st = await _message_story(cl, msg.media)
+        return await stories.save_story(cl, peer_id, st, file_path)
     ext = _media_ext(msg)
     default = _media_name(msg) or f"msg_{message_id}{ext}"
     if not Path(default).suffix and ext:
@@ -171,6 +176,26 @@ def _office_text(data: bytes, name: str) -> tuple[str | None, str | None]:
         return None, f"текст документа не извлечь: {type(exc).__name__}"
 
 
+async def _message_story(cl: Any, m: Any) -> tuple[int, Any]:
+    """Сторис из сообщения (пересланная или упоминание): из самого медиа или запросом по id."""
+    from . import stories
+    peer_id = utils.get_peer_id(m.peer)
+    st = m.story if isinstance(m.story, types.StoryItem) else await stories.fetch_story(cl, m.peer, m.id)
+    return peer_id, st
+
+
+def _is_video(doc: Any) -> bool:
+    return any(isinstance(a, (types.DocumentAttributeVideo, types.DocumentAttributeAnimated))
+               for a in getattr(doc, "attributes", []) or [])
+
+
+def _video_duration(doc: Any) -> float | None:
+    for a in getattr(doc, "attributes", []) or []:
+        if isinstance(a, types.DocumentAttributeVideo):
+            return a.duration
+    return None
+
+
 def _content_kind(mime: str, name: str) -> str:
     if mime == "application/pdf" or name.lower().endswith(".pdf"):
         return "pdf"
@@ -199,9 +224,10 @@ def _pdf_text(data: bytes) -> tuple[str | None, int | None, str | None]:
 
 @tool(readonly=True, rich=True, fan_out=False)
 async def get_media_content(chat_id: int | str, message_id: int, mode: str = "auto", account: str = None) -> str:
-    """Read a message's file without saving it: images return as an image, PDF/text files as extracted text.
+    """Read a message's file without saving it: images return as an image, videos as up to 4 still frames (no sound),
+    a shared story as its photo or frames, PDF/text files as extracted text.
     mode="base64" also returns the raw file (up to 48 KB) as base64 in the next block, e.g. for a Gmail attachment's content.
-    Returns JSON: file_name, mime, size, sha256, text, pages, base64."""
+    Returns JSON: file_name, mime, size, sha256, text, pages, frames, base64."""
     if mode not in ("auto", "base64"):
         raise GuardError("bad_request", "mode: auto или base64")
     cl = client(account)
@@ -210,9 +236,19 @@ async def get_media_content(chat_id: int | str, message_id: int, mode: str = "au
     m = getattr(msg, "media", None)
     if not m:
         raise GuardError("no_media", "в сообщении нет медиа")
+    if isinstance(m, types.MessageMediaStory):
+        if mode != "auto":
+            raise GuardError("unsupported_type", "сторис отдаётся только в режиме auto")
+        from . import stories
+        peer_id, st = await _message_story(cl, m)
+        return await stories.story_content(cl, peer_id, st)
     if not isinstance(m, (types.MessageMediaPhoto, types.MessageMediaDocument)):
         raise GuardError("no_file", "в сообщении нет файла (ссылка, опрос, контакт или геоточка)")
     doc = getattr(m, "document", None)
+    if doc is not None and _is_video(doc):
+        if mode != "auto":
+            raise GuardError("unsupported_type", "base64 для видео не отдаётся: используйте download_media")
+        return await _video_content(cl, msg, chat_id, message_id, doc)
     if getattr(doc, "size", 0) and doc.size > MAX_CONTENT_BYTES:
         raise GuardError("too_large", "файл больше 5 МБ: используйте download_media")
     data = await cl.download_media(msg, file=bytes)
@@ -268,6 +304,30 @@ async def get_media_content(chat_id: int | str, message_id: int, mode: str = "au
         meta["base64"] = "следующий блок: содержимое файла в base64 целиком, без пробелов и переносов"
         blocks.append(TextContent(type="text", text=base64.b64encode(data).decode()))
     return Rich(meta, blocks, raw=data)
+
+
+async def _video_content(cl: Any, msg: Any, chat_id: Any, message_id: int, doc: Any) -> Rich:
+    """Видео, кружок или GIF: до 4 кадров; большое или нераспознанное — миниатюра Telegram."""
+    from . import stories
+    meta: dict[str, Any] = {"chat_id": chat_id, "message_id": message_id, **(media_info(msg) or {})}
+    shots: list[bytes] = []
+    note = None
+    if doc.size and doc.size <= stories.MAX_VIDEO_BYTES:
+        data = await cl.download_media(msg, file=bytes) or b""
+        meta["sha256"] = hashlib.sha256(data).hexdigest()
+        shots, note = await asyncio.to_thread(video.frames, data, _video_duration(doc))
+    else:
+        note = "видео больше 20 МБ: кадры не извлекаются"
+    if not shots:
+        thumb = await cl.download_media(msg, file=bytes, thumb=-1)
+        if thumb:
+            shots = [thumb]
+            meta["thumbnail_only"] = True
+    if note:
+        meta["note"] = note
+    meta["frames"] = len(shots)
+    blocks = [ImageContent(type="image", data=base64.b64encode(x).decode(), mimeType="image/jpeg") for x in shots]
+    return Rich(meta, blocks, raw=b"".join(shots))
 
 
 @tool(destructive=True)
