@@ -20,13 +20,15 @@ An agent with access to your Telegram can leak secrets in three ways:
 | Outgoing text | Messages, edits, drafts, captions, polls, profile, chat descriptions and bot commands containing credentials are refused. |
 | Files | Upload only from folders given to the server at start; MCP client roots are ignored. Hidden files, symlinks leaving the folder, and names like `.env`, `*.pem`, `id_*`, `*secret*`, `*.tfvars` are refused File contents are not scanned. Downloads go to one folder, without overwriting. |
 | Errors and logs | No raw exceptions: a code and a short reason. Message text is never logged. |
+| Stories | Feed, a person's or channel's stories, a story's photo or video frames, and saving its file. Nothing marks a story as seen. Stories with credentials in the caption or links are not returned as images or files. |
+| Video frames | Videos, video notes and video stories are shown to the model as up to 4 still frames (no sound) made by ffmpeg. ffmpeg runs only on MP4/MOV, WebM/MKV or GIF recognized by signature, with an explicit demuxer, the `file` protocol only and external MOV references off, so a playlist disguised as a video cannot make it read a local file into a frame. Frames are not masked, like any image. |
 | Missing on purpose | No tools for account sessions, 2FA, account deletion or session export. |
 
 Masking cannot be turned off by a tool argument.
 
 ## Not covered
 
-- Credentials in images and screenshots.
+- Credentials in images, screenshots and video frames.
 - A secret split across several messages, or an unlabeled password that looks like an ordinary word (`sunshine`): detection is heuristic, measured at about 0.1% false positives on real chat text.
 - Anyone with root, `sudo` or `docker` on the host can read the credential file directly.
 - Trust in Telethon and the MCP SDK (versions are pinned with hashes in `uv.lock`).
