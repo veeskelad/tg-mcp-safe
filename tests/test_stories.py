@@ -59,6 +59,11 @@ class FakeClient:
     async def get_messages(self, ent, ids=None, **kw):
         return MSGS.get(ids)
 
+    async def get_input_entity(self, peer):
+        if getattr(peer, "channel_id", None) == 404:
+            raise ValueError("Could not find the input entity")
+        return types.InputPeerUser(555, 1)
+
     async def __call__(self, req):
         self.requests.append(req)
         if isinstance(req, functions.stories.GetStoriesByIDRequest):
@@ -78,6 +83,8 @@ class FakeClient:
 
     async def download_media(self, m, file=None, thumb=None):
         self.downloads.append((m, file, thumb))
+        if getattr(m, "id", None) == 14:
+            return JPEG
         sid = next((k for k, s in STORIES.items() if s.media is m), None)
         if thumb is not None:
             return JPEG
@@ -97,6 +104,10 @@ MSGS = {
     10: _msg(10, types.MessageMediaStory(peer=types.PeerUser(555), id=1, story=None)),
     11: _msg(11, types.MessageMediaStory(peer=types.PeerUser(555), id=3, story=STORIES[3])),
     12: _msg(12, _video()),
+    13: _msg(13, types.MessageMediaStory(peer=types.PeerChannel(404), id=1, story=None)),
+    14: _msg(14, types.MessageMediaDocument(document=types.Document(
+        id=3, access_hash=1, file_reference=b"", date=D, mime_type="image/gif", size=len(JPEG), dc_id=1,
+        attributes=[types.DocumentAttributeAnimated(), types.DocumentAttributeFilename("a.gif")]))),
 }
 
 
@@ -225,3 +236,21 @@ def test_serialize_story_media_and_reply():
     d = serialize.message(msg, with_sender=False)
     assert d["media"] == {"type": "story", "peer_id": 555, "story_id": 7}
     assert d["reply_to_story"] == {"peer_id": 555, "story_id": 7}
+
+
+async def test_pinned_page_of_only_top_stories_still_pages(env, monkeypatch):
+    async def call(req):
+        return SimpleNamespace(stories=[STORIES[2]], pinned_to_top=[2], count=50)
+    monkeypatch.setattr(FakeClient, "__call__", lambda self, req: call(req))
+    out = _json(await stories.list_stories(chat_id="anya", source="pinned", limit=1))
+    assert out["next"] == stories.MAX_STORY_ID
+
+
+async def test_shared_story_unknown_owner_is_not_found(env):
+    blocks = await media.get_media_content(chat_id=555, message_id=13)
+    assert _meta(blocks)["error"]["code"] == "not_found"
+
+
+async def test_real_gif_stays_inline_image(env):
+    blocks = await media.get_media_content(chat_id=555, message_id=14)
+    assert isinstance(blocks[1], ImageContent) and _meta(blocks)["mime"] == "image/gif"

@@ -180,13 +180,19 @@ async def _message_story(cl: Any, m: Any) -> tuple[int, Any]:
     """Сторис из сообщения (пересланная или упоминание): из самого медиа или запросом по id."""
     from . import stories
     peer_id = utils.get_peer_id(m.peer)
-    st = m.story if isinstance(m.story, types.StoryItem) else await stories.fetch_story(cl, m.peer, m.id)
-    return peer_id, st
+    if isinstance(m.story, types.StoryItem):
+        return peer_id, m.story
+    try:
+        peer = await cl.get_input_entity(m.peer)
+    except (ValueError, TypeError):
+        raise GuardError("not_found", "автор сторис неизвестен аккаунту: найдите его через resolve_username "
+                                      "или get_chat, затем get_story_content") from None
+    return peer_id, await stories.fetch_story(cl, peer, m.id)
 
 
 def _is_video(doc: Any) -> bool:
-    return any(isinstance(a, (types.DocumentAttributeVideo, types.DocumentAttributeAnimated))
-               for a in getattr(doc, "attributes", []) or [])
+    """Видео, кружок или GIF-анимация Telegram (это mp4). Настоящий image/gif остаётся картинкой."""
+    return (getattr(doc, "mime_type", None) or "").startswith("video/")
 
 
 def _video_duration(doc: Any) -> float | None:

@@ -12,6 +12,8 @@ DL="$DOWNLOAD_DIR"
 
 id tgmcp >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin tgmcp
 command -v setfacl >/dev/null || apt-get install -y -qq acl
+# Кадры видео и видео-сторис (tg_mcp_safe/video.py); без ffmpeg отдаётся только миниатюра.
+command -v ffmpeg >/dev/null || apt-get install -y -qq ffmpeg
 
 # Код и venv принадлежат root: процессы пользователя не подменят их без sudo.
 install -d -m 0755 "$PREFIX" "$PREFIX/src"

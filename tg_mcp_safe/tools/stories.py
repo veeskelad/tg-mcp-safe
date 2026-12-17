@@ -26,6 +26,7 @@ from ..serialize import entity, resolve
 
 SOURCES = ("active", "pinned", "archive")
 MAX_PAGE = 100
+MAX_STORY_ID = 2**31 - 1
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
 MAX_VIDEO_BYTES = 20 * 1024 * 1024  # видео читается в память только ради кадров и сразу отпускается
 _INLINE_IMAGES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
@@ -267,8 +268,10 @@ async def list_stories(chat_id: int | str, source: str = "active", limit: int = 
         items = list(res.stories)
         top = set(getattr(res, "pinned_to_top", None) or [])
         rest = [s.id for s in items if not (offset_id == 0 and s.id in top)]
-        if items and len(items) >= limit and rest:
-            nxt = min(rest)
+        if items and len(items) >= limit:
+            # Первая страница начинается с закреплённых наверху, их id не по порядку.
+            # Если на ней только они, следующая страница — с самой новой из остальных.
+            nxt = min(rest) if rest else MAX_STORY_ID
     items = await _fill_skipped(cl, ent, items)
     out = []
     for s in items:
