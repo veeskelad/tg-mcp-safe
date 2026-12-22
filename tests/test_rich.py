@@ -178,6 +178,22 @@ def test_label_and_list_item(blocks):
     assert "hunter22" not in d["text"] and d["sensitive"] is True
 
 
+def test_numeric_password_is_not_a_list_marker():
+    d = serialize.message(_msg(message="Пароль\n48213795. Никому не сообщай"))
+    assert "48213795" not in d["text"] and "Никому" in d["text"]
+
+
+def test_long_list_keeps_masking():
+    d = serialize.message(_msg(t.PageBlockOrderedList([t.PageListOrderedItemText(P("Qwerty123!"))], start=1000)))
+    assert "Qwerty123!" not in d["text"]
+
+
+def test_embed_html_is_checked():
+    cap = t.PageCaption(text=t.TextEmpty(), credit=t.TextEmpty())
+    with pytest.raises(GuardError):
+        mguard.deny_if_sensitive(_msg(t.PageBlockEmbed(caption=cap, html="token=abcdef12")), "пересылка")
+
+
 def test_plain_checklists_are_not_secrets():
     mguard.check_outgoing("- Доступы\n- Документы", "1. Pass\n2. Fail", "1. Пароль\n2. Телефон")
 

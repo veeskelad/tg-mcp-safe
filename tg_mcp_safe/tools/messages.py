@@ -256,6 +256,7 @@ async def get_scheduled_messages(chat_id: int | str, account: str = None) -> str
             d["text"] = redact.SERVICE_MASK
         elif full_text(m):
             d["text"] = redact.redact(full_text(m))
+        if "text" not in d or d["text"] != redact.SERVICE_MASK:
             d.update(rich_flags(m))
         md = media(m)
         if md:

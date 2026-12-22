@@ -14,7 +14,8 @@ from telethon.tl import types
 from .guard.redact import is_secret_label
 
 
-_NUM = re.compile(r"\d{1,12}|[A-Za-z]{1,4}")
+# Такие номера redact узнаёт как маркер списка; остальные пункты выводятся с «-».
+_NUM = re.compile(r"\d{1,2}|[A-Za-z]")
 _MAX_COLS = 100
 _PASSED = re.compile(r"(?i)pass(?:ed|es)?")
 _REPORT = re.compile(r"(?i)fail(?:ed|ures?|s)?|skip(?:ped|s)?")
@@ -61,8 +62,8 @@ def _items(block: Any) -> list[str]:
     for i, it in enumerate(block.items):
         num = getattr(it, "num", None)
         if not (num and _NUM.fullmatch(num)):
-            num = abs(start + i * step)
-        mark = f"{num}." if ordered else "-"
+            num = str(start + i * step)
+        mark = f"{num}." if ordered and _NUM.fullmatch(num) else "-"
         if getattr(it, "checkbox", None):
             mark += " [x]" if it.checked else " [ ]"
         body = "\n".join(_blocks(it.blocks)) if hasattr(it, "blocks") else _inline(it.text)
@@ -138,7 +139,7 @@ def _block(b: Any) -> list[str]:
     if isinstance(b, (types.PageBlockCollage, types.PageBlockSlideshow)):
         out += _blocks(b.items)
     out += _caption(getattr(b, "caption", None))
-    out.append(getattr(b, "url", None) or "")
+    out += [getattr(b, "url", None) or "", getattr(b, "html", None) or ""]
     return out
 
 
