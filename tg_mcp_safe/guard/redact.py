@@ -145,7 +145,7 @@ _PW_LABEL_ITEM = re.compile(
 # Ячейка таблицы, которая целиком — подпись секрета (для rich.py).
 _SECRET_LABEL = (
     r"(?i)(?:" + _PW_LABEL + r"|(?:new |my |your )?(?:password|token|secret)|токен|secret|секрет|api[ _-]?key|apikey|"
-    r"access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ(?: api)?|pin|пин|cvv|cvc|seed|"
+    r"access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ(?: api| доступа)|(?:api|секретный|приватный)[ -]ключ|pin|пин|cvv|cvc|seed|"
     r"мнемоник\w*|session[ _-]?string)[ \t]*[:\-—–]?")
 _SECRET_LABELS = (re.compile(_SECRET_LABEL), re.compile(_SECRET_LABEL.translate(_HOMOGLYPHS)))
 

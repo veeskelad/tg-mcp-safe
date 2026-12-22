@@ -16,6 +16,8 @@ from .guard.redact import is_secret_label
 
 _NUM = re.compile(r"\d{1,12}|[A-Za-z]{1,4}")
 _MAX_COLS = 100
+_REPORT = re.compile(r"(?i)fail(?:ed|ures?|s)?|skip(?:ped|s)?")
+_HEADING = re.compile(r"(?i)логин|login|user(?:[ _-]?name)?|пользователь|имя|name|e-?mail|почта|роль|role|сервис|service|сервер|server|host|хост")
 TABLE_MASK = "‹скрыто: секрет в таблице›"
 UNSUPPORTED = "‹блок не поддерживается›"
 
@@ -93,7 +95,7 @@ def _table(b: Any) -> list[str]:
                     spans[col + k] = [c.rowspan - 1, cell]
         shown, after_label = [], False
         # «Pass | Fail»: отчёт о тестах, а не пароль.
-        report = any(re.match(r"(?i)(?:fail|skip)", x[0]) for x in grid.values())
+        report = any(_REPORT.fullmatch(x[0]) for x in grid.values())
         for col in sorted(grid):
             text, header, cont = grid[col]
             is_label = is_secret_label(text) and not (report and text.lower().startswith("pass"))
@@ -107,6 +109,7 @@ def _table(b: Any) -> list[str]:
                 shown.append(TABLE_MASK if secret and text else text)
             # «Логин | bob», ниже «Пароль | x»: пара «имя — значение», на строки под ней подпись не действует.
             pair = col == 0 and not first and not header and len(grid) == 2 and grid.get(1, ("",))[0]
+            pair = pair and not _HEADING.fullmatch(grid[1][0])
             if is_label and not pair:
                 labels.add(col)
             after_label = is_label or (after_label and not text)

@@ -129,6 +129,9 @@ def test_key_value_table():
     [("Логин", "bob", "Пароль", "qwerty")],
     [("Сервис",), ("Пароль", "Логин"), ("qwerty", "bob")],
     [("Логин", "bob"), ("Пароль", "", "qwerty")],
+    [("Login", "Pass", "Failover host"), ("bob", "qwerty", "db2")],
+    [("Сервис", "db"), ("Пароль", "Логин"), ("qwerty", "bob")],
+    [("Ключ доступа", "qwerty")],
     [("Логин", "Пар\u00adоль"), ("bob", "qwerty")],
     [("Логин", "Пapoль"), ("bob", "qwerty")],
 ])
@@ -149,6 +152,11 @@ def test_merged_cell_over_password_column_is_hidden():
 def test_test_report_is_not_secret():
     m = _msg(t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Suite", "Pass", "Fail"), _row("api", "10", "2")]))
     assert serialize.message(m)["text"] == "Suite | Pass | Fail\napi | 10 | 2" and not mguard.is_sensitive(m)
+
+
+def test_plain_key_column_is_not_secret():
+    m = _msg(t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Ключ", "Описание"), _row("timeout", "Время ожидания")]))
+    assert serialize.message(m)["text"] == "Ключ | Описание\ntimeout | Время ожидания" and not mguard.is_sensitive(m)
 
 
 def test_unsupported_block_cannot_be_forwarded():
