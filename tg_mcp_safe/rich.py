@@ -11,12 +11,9 @@ from typing import Any
 
 from telethon.tl import types
 
+from .guard.redact import SECRET_LABEL
 
-# Подписи, после которых значение — секрет. В таблице такая пара выводится как «Пароль: значение»,
-# чтобы её узнали правила redact.
-_SECRET_LABEL = re.compile(
-    r"(?i)(?:пароль|пароли|password|passwd|pass|pwd|token|токен|secret|секрет|api[ _-]?key|apikey|"
-    r"access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ|pin|пин|cvv|cvc|seed)[ :]*")
+
 _NUM = re.compile(r"\d{1,12}|[A-Za-z]{1,4}")
 _MAX_COLS = 100
 
@@ -72,7 +69,8 @@ def _items(block: Any) -> list[str]:
 def _table(b: Any) -> list[str]:
     out = [_inline(b.title)]
     spans: dict[int, list] = {}  # колонка → [сколько ещё строк занято, ячейка]
-    labels: dict[int, str] = {}  # колонка → подпись секрета из строки выше
+    labels: dict[int, str] = {}  # колонка → подпись секрета из шапки
+    first = True
     for row in b.rows:
         grid: dict[int, tuple[str, bool, bool]] = {}  # колонка → (текст, шапка, продолжение объединения)
         for col, sp in list(spans.items()):
@@ -91,24 +89,24 @@ def _table(b: Any) -> list[str]:
                 grid[col + k] = (*cell, k > 0)
                 if (c.rowspan or 1) > 1:
                     spans[col + k] = [c.rowspan - 1, cell]
-        line, prev = "", None
+        shown, prev = [], ""
         for col in sorted(grid):
             text, header, cont = grid[col]
-            is_label = bool(_SECRET_LABEL.fullmatch(text))
+            is_label = bool(SECRET_LABEL.fullmatch(text))
             if not cont:
-                shown = text
-                if text and not is_label and not header:
-                    if prev:
-                        shown = f"{prev}: {text}"
-                    elif col in labels:
-                        shown = f"{labels[col]}: {text}"
-                line += (" | " if line else "") + shown
-            prev = text.rstrip(" :") if is_label else None
-            if is_label:
+                # Подпись секрета слева или сверху повторяется у значения: «Пароль: qwerty», — иначе redact
+                # его не узнает. Шапка из трёх и более колонок — это названия, а не значения.
+                label = prev or labels.get(col, "")
+                heading = header and len(grid) > 2
+                shown.append(f"{label}: {text}" if label and text and not is_label and not heading else text)
+            prev = "пароль" if is_label else ""
+            if is_label and (first or header or not grid.get(col + 1, ("",))[0]):
                 labels[col] = prev
             elif header:
                 labels.pop(col, None)
-        out.append(line)
+        first = False
+        if any(shown):
+            out.append(" | ".join(shown))
     return out
 
 

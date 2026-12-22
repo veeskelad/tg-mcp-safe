@@ -133,9 +133,16 @@ def _is_slug(t: str) -> bool:
 # Маркеры пункта списка, в том числе вложенного: «- », «• », «3. », «- [x] », «1. - ».
 _MARK = r"(?:(?:[-*•]|\d{1,12}[.)]|[a-z]{1,4}[.)])[ \t]+(?:\[[ x]\][ \t]+)?){0,16}"
 _MARK_RE = re.compile(r"(?i)[ \t]*" + _MARK)
+_PW_LABEL = (
+    r"(?:мой |твой |ваш |новый |временный )?(?:пароль|парол[ьяи]|password|passwd|pass|pwd|пасс|креды|доступы?|"
+    r"логин[ \t]*(?:/|и)[ \t]*пароль|login[ \t]*/[ \t]*pass(?:word)?|credentials?|creds)")
 _PW_LABEL_LINE = re.compile(
-    r"(?im)^[ \t]*" + _MARK + r"(?:мой |твой |ваш |новый |временный )?(?:пароль|парол[ьяи]|password|passwd|pass|pwd|пасс|креды|доступы?|"
-    r"логин[ \t]*(?:/|и)[ \t]*пароль|login[ \t]*/[ \t]*pass(?:word)?|credentials?|creds)[ \t]*[:\-—–]?[ \t]*\n[ \t]*" + _MARK + r"(\S+)")
+    r"(?im)^[ \t]*" + _MARK + _PW_LABEL + r"[ \t]*[:\-—–]?[ \t]*\n[ \t]*" + _MARK + r"(\S+)")
+# Ячейка таблицы, которая целиком — подпись секрета (для rich.py).
+SECRET_LABEL = re.compile(
+    r"(?i)(?:" + _PW_LABEL + r"|(?:new |my |your )?(?:password|token|secret)|токен|secret|секрет|api[ _-]?key|apikey|"
+    r"access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ(?: api)?|pin|пин|cvv|cvc|seed|"
+    r"мнемоник\w*|session[ _-]?string)[ \t]*[:\-—–]?")
 _EMAIL_PAIR = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+[ \t]*(?:[:/|;,]|[ \t])[ \t]*(\S{6,64})")
 _NOT_PASSWORD = re.compile(
     r"^(?:[a-z][a-z0-9+.-]*://\S+|www\.\S+|t\.me/\S+|[\w.+-]+@[\w-]+\.\S+|[@#/~.]\S*|\S*[/\\]\S*|"

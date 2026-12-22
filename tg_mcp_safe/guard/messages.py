@@ -82,6 +82,8 @@ def deny_if_sensitive(msgs: Any, action: str) -> None:
             continue
         if is_service_sender(m):
             raise GuardError("sensitive_message", f"{action}: служебное сообщение Telegram (коды входа) — запрещено")
+        if getattr(getattr(m, "rich_message", None), "part", None):
+            raise GuardError("sensitive_message", f"{action}: Telegram прислал сообщение не целиком, проверить его на креды нельзя — запрещено")
         if is_sensitive(m):
             raise GuardError("sensitive_message", f"{action}: в сообщении найдены креды — запрещено")
 

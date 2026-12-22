@@ -107,9 +107,33 @@ def test_weak_password_under_column_is_masked():
     assert "qwerty" not in d["text"] and "bob" in d["text"] and d["sensitive"] is True
 
 
+@pytest.mark.parametrize("label", ["Новый пароль", "Временный пароль", "пасс", "креды", "логин/пароль", "New password"])
+def test_all_password_labels_work_in_columns(label):
+    d = serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Логин", label), _row("bob", "qwerty")])))
+    assert "qwerty" not in d["text"] and d["sensitive"] is True
+
+
+def test_key_value_table():
+    head = t.PageTableRow([t.PageTableCell(text=P(c), header=True) for c in ("Пароль", "qwerty")])
+    assert "qwerty" not in serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=[head])))["text"]
+    rows = [_row("Логин", "bob"), _row("Пароль", "qwerty"), _row("Сервер", "db1")]
+    lines = serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=rows)))["text"].split("\n")
+    assert lines[0] == "Логин | bob" and "qwerty" not in lines[1] and lines[2] == "Сервер | db1"
+
+
+def test_empty_corner_cell_keeps_columns():
+    rows = [_row("", "План А", "План Б"), _row("Цена", "100", "200")]
+    assert rich_text(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=rows))) == " | План А | План Б\nЦена | 100 | 200"
+
+
+def test_partial_message_cannot_be_forwarded():
+    with pytest.raises(GuardError):
+        mguard.deny_if_sensitive(_msg(t.PageBlockParagraph(P("а")), part=True), "пересылка")
+
+
 def test_table_headings_are_not_secrets():
-    head = t.PageTableRow([t.PageTableCell(text=P(c), header=True) for c in ("Token", "Описание")])
-    assert serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=[head])))["text"] == "Token | Описание"
+    head = t.PageTableRow([t.PageTableCell(text=P(c), header=True) for c in ("Token", "Описание", "Срок")])
+    assert serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=[head])))["text"] == "Token | Описание | Срок"
     mguard.check_outgoing("Pass | Fail | Skip", "| Token | Описание |")
 
 
