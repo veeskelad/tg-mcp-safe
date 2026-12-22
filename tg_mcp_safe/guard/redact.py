@@ -136,7 +136,9 @@ _PW_LABEL_LINE = re.compile(
 _EMAIL_PAIR = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+[ \t]*(?:[:/|;,]|[ \t])[ \t]*(\S{6,64})")
 _NOT_PASSWORD = re.compile(
     r"^(?:[a-z][a-z0-9+.-]*://\S+|www\.\S+|t\.me/\S+|[\w.+-]+@[\w-]+\.\S+|[@#/~.]\S*|\S*[/\\]\S*|"
-    r"[A-Z][A-Z0-9]{1,9}-\d+|v?\d+(?:\.\d+)+\S*|[\d\s.,:;+\-()₽$€%№]+|\S+\.[A-Za-z]{2,4})$")
+    r"[A-Z][A-Z0-9]{1,9}-\d+|v?\d+(?:\.\d+)+\S*|[\d\s.,:;+\-()₽$€%№]+|\S+\.[A-Za-z]{2,4}|"
+    # расширения с цифрой: Telegram сам называет кружки video.mp4
+    r"\S+\.(?i:mp[34]|m4[av]|3gpp?|7z))$")
 
 
 def _password_like(tok: str, standalone_message: bool) -> bool:

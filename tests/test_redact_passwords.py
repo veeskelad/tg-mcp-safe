@@ -40,3 +40,11 @@ def test_password_without_label_masked(text):
 ])
 def test_normal_text_not_masked(text):
     assert redact.redact(text) == text, redact.redact(text)
+
+
+def test_media_file_names_are_not_passwords():
+    from tg_mcp_safe.guard.redact import detect
+    for name in ("video.mp4", "video_note.mp4", "video1.MP4", "track01.mp3", "voice_1.m4a"):
+        assert detect(name) == [], name
+    for pw in ("Qwerty123!", "video.mp4!A", "Pass.word4"):
+        assert detect(pw), pw

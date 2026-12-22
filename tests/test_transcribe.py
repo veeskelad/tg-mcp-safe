@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from telethon import errors as tg_errors
 from telethon.tl import functions, types
 
 from tg_mcp_safe import app
@@ -17,7 +18,8 @@ ROUND = types.DocumentAttributeVideo(duration=9, w=384, h=384, round_message=Tru
 
 def _msg(mid, sender, attr):
     m = None if attr is None else types.MessageMediaDocument(document=types.Document(
-        id=1, access_hash=1, file_reference=b"", date=None, mime_type="audio/ogg", size=10, dc_id=1, attributes=[attr]))
+        id=1, access_hash=1, file_reference=b"", date=None, mime_type="audio/ogg", size=10, dc_id=1,
+        attributes=[attr, types.DocumentAttributeFilename("video.mp4")] if attr is ROUND else [attr]))
     return SimpleNamespace(id=mid, sender_id=sender, chat_id=sender, peer_id=None, message="", media=m, reply_markup=None)
 
 
@@ -115,3 +117,10 @@ async def test_account_required(fake, monkeypatch):
 def test_registered_readonly():
     t = next(x for x in asyncio.run(app.mcp.list_tools()) if x.name == "transcribe_voice")
     assert t.annotations.readOnlyHint is True
+
+
+async def test_too_long(fake):
+    fake.exc = tg_errors.BadRequestError(None, "MSG_VOICE_TOO_LONG")
+    assert (await _run(2))["error"]["code"] == "too_long"
+    fake.exc = tg_errors.BadRequestError(None, "TRANSCRIPTION_FAILED")
+    assert (await _run(2))["error"]["code"] == "telegram"
