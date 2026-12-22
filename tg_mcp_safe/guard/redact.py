@@ -143,10 +143,18 @@ _PW_LABEL_ITEM = re.compile(
     r"(?im)^[ \t]*" + _MARK + r"(?:мой |твой |ваш |новый |временный )?(?:пароль|password|passwd)[ \t]*(:?)[ \t]*\n[ \t]*" + _MARK
     + r"(?!(?:[-*•]|\d{1,12}[.)]|[a-z]{1,4}[.)])[ \t])(\S+)")
 # Ячейка таблицы, которая целиком — подпись секрета (для rich.py).
-SECRET_LABEL = re.compile(
+_SECRET_LABEL = (
     r"(?i)(?:" + _PW_LABEL + r"|(?:new |my |your )?(?:password|token|secret)|токен|secret|секрет|api[ _-]?key|apikey|"
     r"access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ(?: api)?|pin|пин|cvv|cvc|seed|"
     r"мнемоник\w*|session[ _-]?string)[ \t]*[:\-—–]?")
+_SECRET_LABELS = (re.compile(_SECRET_LABEL), re.compile(_SECRET_LABEL.translate(_HOMOGLYPHS)))
+
+
+def is_secret_label(text: str) -> bool:
+    """Текст целиком — подпись секрета. Невидимые символы и похожие буквы другого алфавита не мешают."""
+    t = normalize(text).strip()
+    return bool(_SECRET_LABELS[0].fullmatch(t) or _SECRET_LABELS[1].fullmatch(t.translate(_HOMOGLYPHS)))
+
 _EMAIL_PAIR = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+[ \t]*(?:[:/|;,]|[ \t])[ \t]*(\S{6,64})")
 _NOT_PASSWORD = re.compile(
     r"^(?:[a-z][a-z0-9+.-]*://\S+|www\.\S+|t\.me/\S+|[\w.+-]+@[\w-]+\.\S+|[@#/~.]\S*|\S*[/\\]\S*|"

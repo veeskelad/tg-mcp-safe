@@ -127,6 +127,10 @@ def test_key_value_table():
     [("Логин", "Пароль"), ("bob", "my qwerty phrase")],
     [("Имя", "PIN"), ("bob", "qwerty")],
     [("Логин", "bob", "Пароль", "qwerty")],
+    [("Сервис",), ("Пароль", "Логин"), ("qwerty", "bob")],
+    [("Логин", "bob"), ("Пароль", "", "qwerty")],
+    [("Логин", "Пар\u00adоль"), ("bob", "qwerty")],
+    [("Логин", "Пapoль"), ("bob", "qwerty")],
 ])
 def test_table_secret_is_hidden_whole(rows):
     m = _msg(t.PageBlockTable(title=t.TextEmpty(), rows=[_row(*r) for r in rows]))
@@ -134,6 +138,17 @@ def test_table_secret_is_hidden_whole(rows):
     assert not {"qwerty", "secret", "phrase"} & set(d["text"].replace("\n", " ").split()) and d["sensitive"] is True
     with pytest.raises(GuardError):
         mguard.deny_if_sensitive(m, "пересылка")
+
+
+def test_merged_cell_over_password_column_is_hidden():
+    wide = t.PageTableRow([t.PageTableCell(text=P("bob qwerty"), colspan=2)])
+    d = serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Логин", "Пароль"), wide])))
+    assert "qwerty" not in d["text"] and d["sensitive"] is True
+
+
+def test_test_report_is_not_secret():
+    m = _msg(t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Suite", "Pass", "Fail"), _row("api", "10", "2")]))
+    assert serialize.message(m)["text"] == "Suite | Pass | Fail\napi | 10 | 2" and not mguard.is_sensitive(m)
 
 
 def test_unsupported_block_cannot_be_forwarded():

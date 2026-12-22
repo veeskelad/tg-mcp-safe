@@ -11,7 +11,7 @@ from typing import Any
 
 from telethon.tl import types
 
-from .guard.redact import SECRET_LABEL
+from .guard.redact import is_secret_label
 
 
 _NUM = re.compile(r"\d{1,12}|[A-Za-z]{1,4}")
@@ -92,20 +92,26 @@ def _table(b: Any) -> list[str]:
                 if (c.rowspan or 1) > 1:
                     spans[col + k] = [c.rowspan - 1, cell]
         shown, after_label = [], False
+        # «Pass | Fail»: отчёт о тестах, а не пароль.
+        report = any(re.match(r"(?i)(?:fail|skip)", x[0]) for x in grid.values())
         for col in sorted(grid):
             text, header, cont = grid[col]
-            is_label = bool(SECRET_LABEL.fullmatch(text))
+            is_label = is_secret_label(text) and not (report and text.lower().startswith("pass"))
             if not cont:
                 # Значение секрета — справа от подписи или под ней. Где именно, по таблице не понять, поэтому
                 # скрываются обе ячейки целиком. Соседи в шапке из трёх и более колонок — названия, не значения.
-                secret = col in labels or (after_label and not (header and len(grid) > 2))
+                span = [col]
+                while grid.get(span[-1] + 1, ("", False, False))[2]:
+                    span.append(span[-1] + 1)
+                secret = not labels.isdisjoint(span) or (after_label and not (header and len(grid) > 2))
                 shown.append(TABLE_MASK if secret and text else text)
             # «Логин | bob», ниже «Пароль | x»: пара «имя — значение», на строки под ней подпись не действует.
             pair = col == 0 and not first and not header and len(grid) == 2 and grid.get(1, ("",))[0]
             if is_label and not pair:
                 labels.add(col)
-            after_label = is_label
-        first = False
+            after_label = is_label or (after_label and not text)
+        if sum(bool(x[0]) and not x[2] for x in grid.values()) > 1:
+            first = False  # строка-заголовок таблицы из одной ячейки не в счёт
         if any(shown):
             out.append(" | ".join(shown))
     return out
