@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp.types import ImageContent, TextContent
-from telethon import functions, types, utils
+from telethon import events, functions, types, utils
 
 from .. import app, video
 from ..app import Rich, client, tool
@@ -230,7 +230,8 @@ def _pdf_text(data: bytes) -> tuple[str | None, int | None, str | None]:
 
 @tool(readonly=True, rich=True, fan_out=False)
 async def get_media_content(chat_id: int | str, message_id: int, mode: str = "auto", account: str = None) -> str:
-    """Read a message's file without saving it: images return as an image, videos as up to 4 still frames (no sound),
+    """Read a message's file without saving it: images return as an image, videos as up to 4 still frames (no sound;
+    for speech in voice messages and video notes use transcribe_voice),
     a shared story as its photo or frames, PDF/text files as extracted text.
     mode="base64" also returns the raw file (up to 48 KB) as base64 in the next block, e.g. for a Gmail attachment's content.
     Returns JSON: file_name, mime, size, sha256, text, pages, frames, base64."""
@@ -334,6 +335,47 @@ async def _video_content(cl: Any, msg: Any, chat_id: Any, message_id: int, doc: 
     meta["frames"] = len(shots)
     blocks = [ImageContent(type="image", data=base64.b64encode(x).decode(), mimeType="image/jpeg") for x in shots]
     return Rich(meta, blocks, raw=b"".join(shots))
+
+
+# Telegram отдаёт длинную расшифровку частями: первый ответ с pending, дальше UpdateTranscribedAudio.
+TRANSCRIBE_WAIT_S = 45.0
+
+
+@tool(readonly=True, fan_out=False)
+async def transcribe_voice(chat_id: int | str, message_id: int, account: str = None) -> str:
+    """Get the text of a voice message or round video note (speech to text by Telegram).
+    Returns JSON: type, duration, text, pending. pending=true means the text is still partial: call again later."""
+    cl = client(account)
+    ent, msg = await _get_message(cl, chat_id, message_id)
+    deny_if_sensitive(msg, "transcribe_voice")
+    info = media_info(msg)
+    if not info:
+        raise GuardError("no_media", "в сообщении нет медиа")
+    if info["type"] not in ("voice", "video_note"):
+        raise GuardError("unsupported_type", "расшифровываются только голосовые и кружки")
+
+    updates: asyncio.Queue = asyncio.Queue()
+
+    async def on_update(upd: Any) -> None:
+        updates.put_nowait(upd)
+
+    # Обработчик ставится до запроса: обновление может прийти раньше ответа.
+    cl.add_event_handler(on_update, events.Raw(types.UpdateTranscribedAudio))
+    try:
+        res = await cl(functions.messages.TranscribeAudioRequest(peer=ent, msg_id=message_id))
+        tid, text, pending = res.transcription_id, res.text, bool(res.pending)
+        try:
+            async with asyncio.timeout(TRANSCRIBE_WAIT_S):
+                while pending:
+                    upd = await updates.get()
+                    if upd.transcription_id == tid:
+                        text, pending = upd.text, bool(upd.pending)
+        except TimeoutError:
+            pass  # отдаём накопленную часть с pending=true
+    finally:
+        cl.remove_event_handler(on_update)
+    return {"chat_id": chat_id, "message_id": message_id, "type": info["type"],
+            "duration": info.get("duration"), "text": text, "pending": pending}
 
 
 @tool(destructive=True)

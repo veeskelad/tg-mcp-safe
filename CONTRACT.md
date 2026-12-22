@@ -34,7 +34,7 @@ async def get_chat(chat_id: int | str, account: str = None) -> str:
 3. Файлы: путь на отправку — только `app.files.resolve_upload(path)`; путь на скачивание — только `app.files.download_target(requested, default_name)`. Никаких своих `open()` на пути от агента.
 4. Сообщения отдавать только через `serialize.message` / `serialize.dialog`; сущности — через `serialize.entity` (можно дополнять полями). Никогда: `str(obj)`, `obj.to_dict()`, `obj.stringify()`, сырые Telethon-объекты, `client.session`, `StringSession.save()`.
 5. Не логировать текст сообщений, аргументы и исключения целиком.
-6. Никаких новых инструментов сверх эталона (особенно сессии аккаунта, 2FA, удаление аккаунта, экспорт сессии). Свои инструменты сверх эталона перечислены в `EXTRA_TOOLS` (`tests/test_compat.py`), например `send_post`, `get_media_content`, сторис (`tools/stories.py`).
+6. Никаких новых инструментов сверх эталона (особенно сессии аккаунта, 2FA, удаление аккаунта, экспорт сессии). Свои инструменты сверх эталона перечислены в `EXTRA_TOOLS` (`tests/test_compat.py`), например `send_post`, `get_media_content`, `transcribe_voice`, сторис (`tools/stories.py`).
 7. Сторис никогда не отмечаются просмотренными: `stories.ReadStoriesRequest` и `stories.IncrementStoryViewsRequest` не вызываются (тест проверяет текст модуля). Действие над сторис (файл, картинка, кадры) — после `deny_story_if_sensitive(story, "<действие>")`.
 8. Внешние программы на чужих байтах (ffmpeg) — только через `tg_mcp_safe/video.py`: формат по сигнатуре до запуска, явный демуксер, протоколы только `file`.
 
