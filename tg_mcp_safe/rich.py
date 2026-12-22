@@ -6,9 +6,19 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from telethon.tl import types
+
+
+# Подписи, после которых значение — секрет. В таблице такая пара выводится как «Пароль: значение»,
+# чтобы её узнали правила redact.
+_SECRET_LABEL = re.compile(
+    r"(?i)(?:пароль|пароли|password|passwd|pass|pwd|token|токен|secret|секрет|api[ _-]?key|apikey|"
+    r"access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ|pin|пин|cvv|cvc|seed)[ :]*")
+_NUM = re.compile(r"\d{1,12}|[A-Za-z]{1,4}")
+_MAX_COLS = 100
 
 
 def _inline(node: Any) -> str:
@@ -48,7 +58,10 @@ def _items(block: Any) -> list[str]:
     if start is None:
         start = len(block.items) if step < 0 else 1
     for i, it in enumerate(block.items):
-        mark = f"{getattr(it, 'num', None) or start + i * step}." if ordered else "-"
+        num = getattr(it, "num", None)
+        if not (num and _NUM.fullmatch(num)):
+            num = abs(start + i * step)
+        mark = f"{num}." if ordered else "-"
         if getattr(it, "checkbox", None):
             mark += " [x]" if it.checked else " [ ]"
         body = "\n".join(_blocks(it.blocks)) if hasattr(it, "blocks") else _inline(it.text)
@@ -56,11 +69,54 @@ def _items(block: Any) -> list[str]:
     return out
 
 
+def _table(b: Any) -> list[str]:
+    out = [_inline(b.title)]
+    spans: dict[int, list] = {}  # колонка → [сколько ещё строк занято, ячейка]
+    labels: dict[int, str] = {}  # колонка → подпись секрета из строки выше
+    for row in b.rows:
+        grid: dict[int, tuple[str, bool, bool]] = {}  # колонка → (текст, шапка, продолжение объединения)
+        for col, sp in list(spans.items()):
+            grid[col] = (sp[1][0], sp[1][1], True)
+            sp[0] -= 1
+            if sp[0] <= 0:
+                del spans[col]
+        col = 0
+        for c in row.cells:
+            while col in grid:
+                col += 1
+            cell = (" ".join(_inline(c.text).split()), bool(c.header))
+            for k in range(max(1, min(c.colspan or 1, _MAX_COLS))):
+                if col + k in grid:
+                    break
+                grid[col + k] = (*cell, k > 0)
+                if (c.rowspan or 1) > 1:
+                    spans[col + k] = [c.rowspan - 1, cell]
+        line, prev = "", None
+        for col in sorted(grid):
+            text, header, cont = grid[col]
+            is_label = bool(_SECRET_LABEL.fullmatch(text))
+            if not cont:
+                shown = text
+                if text and not is_label and not header:
+                    if prev:
+                        shown = f"{prev}: {text}"
+                    elif col in labels:
+                        shown = f"{labels[col]}: {text}"
+                line += (" | " if line else "") + shown
+            prev = text.rstrip(" :") if is_label else None
+            if is_label:
+                labels[col] = prev
+            elif header:
+                labels.pop(col, None)
+        out.append(line)
+    return out
+
+
 def _block(b: Any) -> list[str]:
     if isinstance(b, (types.PageBlockList, types.PageBlockOrderedList)):
         return _items(b)
     if isinstance(b, types.PageBlockTable):
-        return [_inline(b.title)] + [" | ".join(_inline(c.text) for c in r.cells) for r in b.rows]
+        return _table(b)
     if isinstance(b, types.PageBlockCover):
         return _block(b.cover)
     if isinstance(b, types.PageBlockRelatedArticles):

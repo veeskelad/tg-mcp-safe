@@ -82,12 +82,35 @@ def _row(*cells):
     [t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Пароль", "Qwerty123!")])],
     [t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Логин", "Пароль"), _row("bob", "Qwerty123!")])],
     [t.PageBlockTable(title=P("Доступы сервиса"), rows=[_row("Логин", "Пароль", "Роль"), _row("al", "x", "a"), _row("bob", "Qwerty123!", "b")])],
+    [t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Вода", "50")]),
+     t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Логин", "Пароль"), _row("bob", "Qwerty123!")])],
+    [t.PageBlockTable(title=t.TextEmpty(), rows=[
+        _row("Сервер", "Логин", "Пароль"),
+        t.PageTableRow([t.PageTableCell(text=P("db"), rowspan=2), t.PageTableCell(text=P("a")), t.PageTableCell(text=P("-"))]),
+        _row("bob", "Qwerty123!")])],
+    [t.PageBlockTable(title=t.TextEmpty(), rows=[
+        _row("Сервер", "Логин", "Пароль"),
+        t.PageTableRow([t.PageTableCell(text=P("db"), colspan=2), t.PageTableCell(text=P("Qwerty123!"))])])],
+    [t.PageBlockList([t.PageListItemBlocks([t.PageBlockList([t.PageListItemText(P("Qwerty123!"))])])])],
+    [t.PageBlockOrderedList([t.PageListOrderedItemBlocks([t.PageBlockList([t.PageListItemText(P("Пароль"))])])]),
+     t.PageBlockParagraph(P("Qwerty123!"))],
 ])
 def test_password_in_list_or_table_is_masked(blocks):
     m = _msg(*blocks)
     d = serialize.message(m)
     assert "Qwerty123!" not in d["text"] and d["sensitive"] is True
     assert mguard.is_sensitive(m)
+
+
+def test_weak_password_under_column_is_masked():
+    d = serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Логин", "Пароль"), _row("bob", "qwerty")])))
+    assert "qwerty" not in d["text"] and "bob" in d["text"] and d["sensitive"] is True
+
+
+def test_table_headings_are_not_secrets():
+    head = t.PageTableRow([t.PageTableCell(text=P(c), header=True) for c in ("Token", "Описание")])
+    assert serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=[head])))["text"] == "Token | Описание"
+    mguard.check_outgoing("Pass | Fail | Skip", "| Token | Описание |")
 
 
 def test_price_table_is_not_masked():
