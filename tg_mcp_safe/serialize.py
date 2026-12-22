@@ -13,6 +13,7 @@ from telethon.tl import types
 
 from .guard import messages as mguard
 from .guard import redact
+from .rich import full_text, rich_flags
 
 
 def entity_type(e: Any) -> str:
@@ -150,9 +151,10 @@ def message(msg: Any, *, with_sender: bool = True) -> dict | None:
         d["text"] = redact.SERVICE_MASK
         d["sensitive"] = True
         return d
-    text = msg.message or ""
+    text = full_text(msg)
     if text:
         d["text"] = redact.redact(text)
+    d.update(rich_flags(msg))
     r = getattr(msg, "reply_to", None)
     if r is not None and getattr(r, "reply_to_msg_id", None):
         d["reply_to"] = r.reply_to_msg_id
@@ -190,7 +192,7 @@ def message(msg: Any, *, with_sender: bool = True) -> dict | None:
     rx = getattr(msg, "reactions", None)
     if rx is not None and getattr(rx, "results", None):
         d["reactions"] = {getattr(x.reaction, "emoticon", None) or "custom": x.count for x in rx.results}
-    if any(redact.detect(t) for t in mguard.message_texts(msg) if t):
+    if mguard.has_credentials(msg):
         d["sensitive"] = True
     return d
 
@@ -210,7 +212,8 @@ def dialog(dlg: Any) -> dict:
         if dlg.id in redact.SERVICE_SENDER_IDS or mguard.is_service_sender(m):
             d["last"] = {"id": m.id, "date": m.date, "text": redact.SERVICE_MASK}
         else:
-            d["last"] = {"id": m.id, "date": m.date, "text": (redact.redact(m.message or "") or "")[:160] or None}
+            d["last"] = {"id": m.id, "date": m.date, "text": (redact.redact(full_text(m)) or "")[:160] or None}
+            d["last"].update(rich_flags(m))
     return d
 
 

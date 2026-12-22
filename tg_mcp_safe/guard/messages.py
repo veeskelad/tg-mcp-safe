@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from ..rich import has_table_secret, is_incomplete, rich_text
 from . import redact
 from .errors import GuardError
 
@@ -34,6 +35,7 @@ def message_texts(msg: Any) -> Iterable[str]:
         v = getattr(msg, attr, None)
         if isinstance(v, str) and v:
             yield v
+    yield rich_text(msg)
     media = getattr(msg, "media", None)
     page = getattr(media, "webpage", None) if media is not None else None
     for attr in ("url", "title", "description", "site_name"):
@@ -67,7 +69,11 @@ def message_texts(msg: Any) -> Iterable[str]:
 def is_sensitive(msg: Any) -> bool:
     if is_service_sender(msg):
         return True
-    return any(redact.detect(t) for t in message_texts(msg) if t)
+    return has_credentials(msg)
+
+
+def has_credentials(msg: Any) -> bool:
+    return has_table_secret(msg) or any(redact.detect(t) for t in message_texts(msg) if t)
 
 
 def deny_if_sensitive(msgs: Any, action: str) -> None:
@@ -80,6 +86,8 @@ def deny_if_sensitive(msgs: Any, action: str) -> None:
             continue
         if is_service_sender(m):
             raise GuardError("sensitive_message", f"{action}: служебное сообщение Telegram (коды входа) — запрещено")
+        if is_incomplete(m):
+            raise GuardError("sensitive_message", f"{action}: сообщение видно не целиком, проверить его на креды нельзя — запрещено")
         if is_sensitive(m):
             raise GuardError("sensitive_message", f"{action}: в сообщении найдены креды — запрещено")
 

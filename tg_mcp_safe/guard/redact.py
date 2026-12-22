@@ -130,9 +130,31 @@ def _is_slug(t: str) -> bool:
 
 
 # Пароль без подписи: подпись на своей строке, пара «почта + пароль», строка из одного «парольного» слова.
+# Маркеры пункта списка, в том числе вложенного: «- », «• », «3. », «- [x] », «1. - ».
+_MARK = r"(?:(?:[-*•]|\d{1,2}[.)]|[a-z][.)])[ \t]+(?:\[[ x]\][ \t]+)?){0,16}"
+_MARK_RE = re.compile(r"(?i)[ \t]*" + _MARK)
+_PW_LABEL = (
+    r"(?:мой |твой |ваш |новый |временный )?(?:пароль|парол[ьяи]|password|passwd|pass|pwd|пасс|креды|доступы?|"
+    r"логин[ \t]*(?:/|и)[ \t]*пароль|login[ \t]*/[ \t]*pass(?:word)?|credentials?|creds)")
 _PW_LABEL_LINE = re.compile(
-    r"(?im)^[ \t]*(?:мой |твой |ваш |новый |временный )?(?:пароль|парол[ьяи]|password|passwd|pass|pwd|пасс|креды|доступы?|"
-    r"логин[ \t]*(?:/|и)[ \t]*пароль|login[ \t]*/[ \t]*pass(?:word)?|credentials?|creds)[ \t]*[:\-—–]?[ \t]*\n[ \t]*(\S+)")
+    r"(?im)^[ \t]*" + _PW_LABEL + r"[ \t]*[:\-—–]?[ \t]*\n[ \t]*" + _MARK + r"(?!(?:[-*•]|\d{1,2}[.)]|[a-z][.)])[ \t])(\S+)")
+# То же в списке. «- Доступы / - Документы» — обычные пункты, поэтому слово однозначное, а значение не просто слово.
+_PW_LABEL_ITEM = re.compile(
+    r"(?im)^[ \t]*" + _MARK + r"(?:" + _PW_LABEL + r"[ \t]*(:)|(?:мой |твой |ваш |новый |временный )?(?:пароль|password|passwd))[ \t]*\n[ \t]*" + _MARK
+    + r"(?!(?:[-*•]|\d{1,2}[.)]|[a-z][.)])[ \t])(\S+)")
+# Ячейка таблицы, которая целиком — подпись секрета (для rich.py).
+_SECRET_LABEL = (
+    r"(?i)(?:" + _PW_LABEL + r"|(?:new |my |your )?(?:password|token|secret)|токен|secret|секрет|api[ _-]?key|apikey|"
+    r"access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ(?: api| доступа)|(?:api|секретный|приватный)[ -]ключ|pin|пин|cvv|cvc|seed|"
+    r"мнемоник\w*|session[ _-]?string)[ \t]*[:\-—–]?")
+_SECRET_LABELS = (re.compile(_SECRET_LABEL), re.compile(_SECRET_LABEL.translate(_HOMOGLYPHS)))
+
+
+def is_secret_label(text: str) -> bool:
+    """Текст целиком — подпись секрета. Невидимые символы и похожие буквы другого алфавита не мешают."""
+    t = normalize(text).strip()
+    return bool(_SECRET_LABELS[0].fullmatch(t) or _SECRET_LABELS[1].fullmatch(t.translate(_HOMOGLYPHS)))
+
 _EMAIL_PAIR = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+[ \t]*(?:[:/|;,]|[ \t])[ \t]*(\S{6,64})")
 _NOT_PASSWORD = re.compile(
     r"^(?:[a-z][a-z0-9+.-]*://\S+|www\.\S+|t\.me/\S+|[\w.+-]+@[\w-]+\.\S+|[@#/~.]\S*|\S*[/\\]\S*|"
@@ -171,6 +193,10 @@ def _password_findings(text: str) -> list[Finding]:
     out: list[Finding] = []
     for m in _PW_LABEL_LINE.finditer(text):
         out.append(Finding("labeled_secret", *m.span(1)))
+    for m in _PW_LABEL_ITEM.finditer(text):
+        value = m.group(2)
+        if (m.group(1) and not value.endswith(":")) or re.search(r"[\d\W_]", value.strip(".,;:!?")):
+            out.append(Finding("labeled_secret", *m.span(2)))
     for m in _EMAIL_PAIR.finditer(text):
         if _password_like(m.group(1), True) and not _NOT_PASSWORD.match(m.group(1)):
             out.append(Finding("email_password", *m.span(1)))
@@ -178,10 +204,15 @@ def _password_findings(text: str) -> list[Finding]:
     standalone = len([l for l in lines if l.strip()]) == 1
     pos = 0
     for line in lines:
-        tok = line.strip()
-        if tok and " " not in tok and "\t" not in tok and _password_like(tok, standalone):
-            start = pos + line.index(tok)
-            out.append(Finding("possible_password", start, start + len(tok)))
+        cells = line.split(" | ")  # строка таблицы: каждая ячейка проверяется как отдельная строка
+        cpos = pos
+        for cell in cells:
+            skip = _MARK_RE.match(cell).end()
+            tok = cell[skip:].strip()
+            if tok and " " not in tok and "\t" not in tok and _password_like(tok, standalone and len(cells) == 1):
+                start = cpos + cell.index(tok, skip)
+                out.append(Finding("possible_password", start, start + len(tok)))
+            cpos += len(cell) + 3
         pos += len(line) + 1
     return out
 
