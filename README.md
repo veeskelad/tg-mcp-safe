@@ -23,6 +23,7 @@ An agent with access to your Telegram can leak secrets in three ways:
 | Stories | Feed, a person's or channel's stories, a story's photo or video frames, and saving its file. Nothing marks a story as seen. Stories with credentials in the caption or links are not returned as images or files. |
 | Video frames | Videos, video notes and video stories are shown to the model as up to 4 still frames (no sound) made by ffmpeg. ffmpeg runs only on MP4/MOV, WebM/MKV or GIF recognized by signature, with an explicit demuxer, the `file` protocol only and external MOV references off, so a playlist disguised as a video cannot make it read a local file into a frame. Frames are not masked, like any image. |
 | Voice messages | `transcribe_voice` returns the text of a voice message or video note using Telegram's own speech to text (unlimited with Telegram Premium, a small trial quota without it). The text is masked like any message; credentials spelled out in words may not be recognized. |
+| Rich messages | Formatted messages keep their text outside the regular text field; it is returned as `text` with `rich: true` and masked like any message. `text_truncated: true` means Telegram sent only a part. |
 | Missing on purpose | No tools for account sessions, 2FA, account deletion or session export. |
 
 Masking cannot be turned off by a tool argument.

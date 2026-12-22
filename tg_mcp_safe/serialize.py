@@ -13,6 +13,7 @@ from telethon.tl import types
 
 from .guard import messages as mguard
 from .guard import redact
+from .rich import full_text
 
 
 def entity_type(e: Any) -> str:
@@ -150,9 +151,18 @@ def message(msg: Any, *, with_sender: bool = True) -> dict | None:
         d["text"] = redact.SERVICE_MASK
         d["sensitive"] = True
         return d
-    text = msg.message or ""
+    text = full_text(msg)
     if text:
         d["text"] = redact.redact(text)
+    rm = getattr(msg, "rich_message", None)
+    if rm is not None:
+        d["rich"] = True
+        if rm.part:
+            d["text_truncated"] = True
+        if rm.photos:
+            d["rich_photos"] = len(rm.photos)
+        if rm.documents:
+            d["rich_documents"] = len(rm.documents)
     r = getattr(msg, "reply_to", None)
     if r is not None and getattr(r, "reply_to_msg_id", None):
         d["reply_to"] = r.reply_to_msg_id
@@ -210,7 +220,7 @@ def dialog(dlg: Any) -> dict:
         if dlg.id in redact.SERVICE_SENDER_IDS or mguard.is_service_sender(m):
             d["last"] = {"id": m.id, "date": m.date, "text": redact.SERVICE_MASK}
         else:
-            d["last"] = {"id": m.id, "date": m.date, "text": (redact.redact(m.message or "") or "")[:160] or None}
+            d["last"] = {"id": m.id, "date": m.date, "text": (redact.redact(full_text(m)) or "")[:160] or None}
     return d
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from ..rich import rich_text
 from . import redact
 from .errors import GuardError
 
@@ -34,6 +35,7 @@ def message_texts(msg: Any) -> Iterable[str]:
         v = getattr(msg, attr, None)
         if isinstance(v, str) and v:
             yield v
+    yield rich_text(msg)
     media = getattr(msg, "media", None)
     page = getattr(media, "webpage", None) if media is not None else None
     for attr in ("url", "title", "description", "site_name"):
