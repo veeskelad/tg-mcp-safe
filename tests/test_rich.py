@@ -132,6 +132,7 @@ def test_key_value_table():
     [("Login", "Pass", "Failover host"), ("bob", "qwerty", "db2")],
     [("Сервис", "db"), ("Пароль", "Логин"), ("qwerty", "bob")],
     [("Ключ доступа", "qwerty")],
+    [("", "Stage", "Prod"), ("Пароль", "hunter22", "qwerty")],
     [("Сервис", "db"), ("Пароль", "Токен"), ("qwerty", "x")],
     [("Login", "Password", "Failed"), ("bob", "qwerty", "2")],
     [("Логин", "Пар\u00adоль"), ("bob", "qwerty")],
@@ -165,6 +166,16 @@ def test_unsupported_block_cannot_be_forwarded():
     m = _msg(t.PageBlockDetails([t.PageBlockUnsupported()], title=P("Ещё")))
     with pytest.raises(GuardError):
         mguard.deny_if_sensitive(m, "пересылка")
+
+
+@pytest.mark.parametrize("blocks", [
+    [t.PageBlockParagraph(P("Креды")), t.PageBlockList([t.PageListItemText(P("hunter22"))])],
+    [t.PageBlockParagraph(P("Pass:")), t.PageBlockOrderedList([t.PageListOrderedItemText(P("hunter22"))])],
+    [t.PageBlockList([t.PageListItemText(P("pass:")), t.PageListItemText(P("hunter22"))])],
+])
+def test_label_and_list_item(blocks):
+    d = serialize.message(_msg(*blocks))
+    assert "hunter22" not in d["text"] and d["sensitive"] is True
 
 
 def test_plain_checklists_are_not_secrets():

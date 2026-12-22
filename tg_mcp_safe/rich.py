@@ -108,7 +108,7 @@ def _table(b: Any) -> list[str]:
                 shown.append(TABLE_MASK if secret and text else text)
             if is_label:
                 labels.add(col)
-            after_label = is_label or (after_label and not text)
+            after_label = after_label or is_label
         if any(shown):
             out.append(" | ".join(shown))
     return out
