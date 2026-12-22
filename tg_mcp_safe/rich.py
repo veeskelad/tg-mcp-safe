@@ -1,7 +1,7 @@
 """Текст rich-сообщений Telegram.
 
 У них поле message пустое, а содержимое лежит деревом блоков в rich_message.
-Возвращается сырой текст: маскировка — на вызывающем.
+Маскировка текста — на вызывающем; здесь скрываются только секреты в таблицах, пока видна их структура.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from .guard.redact import SECRET_LABEL
 
 _NUM = re.compile(r"\d{1,12}|[A-Za-z]{1,4}")
 _MAX_COLS = 100
+TABLE_MASK = "‹скрыто: секрет в таблице›"
+UNSUPPORTED = "‹блок не поддерживается›"
 
 
 def _inline(node: Any) -> str:
@@ -69,7 +71,7 @@ def _items(block: Any) -> list[str]:
 def _table(b: Any) -> list[str]:
     out = [_inline(b.title)]
     spans: dict[int, list] = {}  # колонка → [сколько ещё строк занято, ячейка]
-    labels: dict[int, str] = {}  # колонка → подпись секрета из шапки
+    labels: set[int] = set()  # колонки, где выше встретилась подпись секрета
     first = True
     for row in b.rows:
         grid: dict[int, tuple[str, bool, bool]] = {}  # колонка → (текст, шапка, продолжение объединения)
@@ -89,21 +91,20 @@ def _table(b: Any) -> list[str]:
                 grid[col + k] = (*cell, k > 0)
                 if (c.rowspan or 1) > 1:
                     spans[col + k] = [c.rowspan - 1, cell]
-        shown, prev = [], ""
+        shown, after_label = [], False
         for col in sorted(grid):
             text, header, cont = grid[col]
             is_label = bool(SECRET_LABEL.fullmatch(text))
             if not cont:
-                # Подпись секрета слева или сверху повторяется у значения: «Пароль: qwerty», — иначе redact
-                # его не узнает. Шапка из трёх и более колонок — это названия, а не значения.
-                label = prev or labels.get(col, "")
-                heading = header and len(grid) > 2
-                shown.append(f"{label}: {text}" if label and text and not is_label and not heading else text)
-            prev = "пароль" if is_label else ""
-            if is_label and (first or header or not grid.get(col + 1, ("",))[0]):
-                labels[col] = prev
-            elif header:
-                labels.pop(col, None)
+                # Значение секрета — справа от подписи или под ней. Где именно, по таблице не понять, поэтому
+                # скрываются обе ячейки целиком. Соседи в шапке из трёх и более колонок — названия, не значения.
+                secret = col in labels or (after_label and not (header and len(grid) > 2))
+                shown.append(TABLE_MASK if secret and text else text)
+            # «Логин | bob», ниже «Пароль | x»: пара «имя — значение», на строки под ней подпись не действует.
+            pair = col == 0 and not first and not header and len(grid) == 2 and grid.get(1, ("",))[0]
+            if is_label and not pair:
+                labels.add(col)
+            after_label = is_label
         first = False
         if any(shown):
             out.append(" | ".join(shown))
@@ -127,7 +128,7 @@ def _block(b: Any) -> list[str]:
     if isinstance(b, types.PageBlockMath):
         return [b.source or ""]
     if isinstance(b, types.PageBlockUnsupported):
-        return ["‹блок не поддерживается›"]
+        return [UNSUPPORTED]
     # Остальные блоки: заголовок или автор, текст, вложенные блоки, подпись, ссылка.
     out = [_inline(getattr(b, a, None)) for a in ("title", "author", "text")]
     out += _blocks(getattr(b, "blocks", None))
@@ -146,6 +147,16 @@ def rich_text(msg: Any) -> str:
     """Весь текст rich_message сообщения или черновика; «» — если его нет."""
     rm = getattr(msg, "rich_message", None)
     return "\n".join(_blocks(getattr(rm, "blocks", None)))
+
+
+def has_table_secret(msg: Any) -> bool:
+    return TABLE_MASK in rich_text(msg)
+
+
+def is_incomplete(msg: Any) -> bool:
+    """Часть содержимого не видна: Telegram прислал не всё или блок неизвестен."""
+    rm = getattr(msg, "rich_message", None)
+    return bool(getattr(rm, "part", None)) or UNSUPPORTED in rich_text(msg)
 
 
 def full_text(msg: Any) -> str:

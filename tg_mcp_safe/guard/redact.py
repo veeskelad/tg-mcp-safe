@@ -137,7 +137,11 @@ _PW_LABEL = (
     r"(?:мой |твой |ваш |новый |временный )?(?:пароль|парол[ьяи]|password|passwd|pass|pwd|пасс|креды|доступы?|"
     r"логин[ \t]*(?:/|и)[ \t]*пароль|login[ \t]*/[ \t]*pass(?:word)?|credentials?|creds)")
 _PW_LABEL_LINE = re.compile(
-    r"(?im)^[ \t]*" + _MARK + _PW_LABEL + r"[ \t]*[:\-—–]?[ \t]*\n[ \t]*" + _MARK + r"(\S+)")
+    r"(?im)^[ \t]*" + _PW_LABEL + r"[ \t]*[:\-—–]?[ \t]*\n[ \t]*(\S+)")
+# То же в списке. «- Доступы / - Документы» — обычные пункты, поэтому слово однозначное, а значение не просто слово.
+_PW_LABEL_ITEM = re.compile(
+    r"(?im)^[ \t]*" + _MARK + r"(?:мой |твой |ваш |новый |временный )?(?:пароль|password|passwd)[ \t]*(:?)[ \t]*\n[ \t]*" + _MARK
+    + r"(?!(?:[-*•]|\d{1,12}[.)]|[a-z]{1,4}[.)])[ \t])(\S+)")
 # Ячейка таблицы, которая целиком — подпись секрета (для rich.py).
 SECRET_LABEL = re.compile(
     r"(?i)(?:" + _PW_LABEL + r"|(?:new |my |your )?(?:password|token|secret)|токен|secret|секрет|api[ _-]?key|apikey|"
@@ -181,6 +185,10 @@ def _password_findings(text: str) -> list[Finding]:
     out: list[Finding] = []
     for m in _PW_LABEL_LINE.finditer(text):
         out.append(Finding("labeled_secret", *m.span(1)))
+    for m in _PW_LABEL_ITEM.finditer(text):
+        value = m.group(2)
+        if (m.group(1) and not value.endswith(":")) or re.search(r"[\d\W_]", value.strip(".,;:!?")):
+            out.append(Finding("labeled_secret", *m.span(2)))
     for m in _EMAIL_PAIR.finditer(text):
         if _password_like(m.group(1), True) and not _NOT_PASSWORD.match(m.group(1)):
             out.append(Finding("email_password", *m.span(1)))

@@ -200,7 +200,7 @@ def message(msg: Any, *, with_sender: bool = True) -> dict | None:
     rx = getattr(msg, "reactions", None)
     if rx is not None and getattr(rx, "results", None):
         d["reactions"] = {getattr(x.reaction, "emoticon", None) or "custom": x.count for x in rx.results}
-    if any(redact.detect(t) for t in mguard.message_texts(msg) if t):
+    if mguard.has_credentials(msg):
         d["sensitive"] = True
     return d
 

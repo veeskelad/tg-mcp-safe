@@ -121,6 +121,31 @@ def test_key_value_table():
     assert lines[0] == "Логин | bob" and "qwerty" not in lines[1] and lines[2] == "Сервер | db1"
 
 
+@pytest.mark.parametrize("rows", [
+    [("Доступы сервиса",), ("Логин", "Пароль", "Роль"), ("bob", "qwerty", "adm")],
+    [("Логин", "Пароль"), ("bob", "secret"), ("al", "qwerty")],
+    [("Логин", "Пароль"), ("bob", "my qwerty phrase")],
+    [("Имя", "PIN"), ("bob", "qwerty")],
+    [("Логин", "bob", "Пароль", "qwerty")],
+])
+def test_table_secret_is_hidden_whole(rows):
+    m = _msg(t.PageBlockTable(title=t.TextEmpty(), rows=[_row(*r) for r in rows]))
+    d = serialize.message(m)
+    assert not {"qwerty", "secret", "phrase"} & set(d["text"].replace("\n", " ").split()) and d["sensitive"] is True
+    with pytest.raises(GuardError):
+        mguard.deny_if_sensitive(m, "пересылка")
+
+
+def test_unsupported_block_cannot_be_forwarded():
+    m = _msg(t.PageBlockDetails([t.PageBlockUnsupported()], title=P("Ещё")))
+    with pytest.raises(GuardError):
+        mguard.deny_if_sensitive(m, "пересылка")
+
+
+def test_plain_checklists_are_not_secrets():
+    mguard.check_outgoing("- Доступы\n- Документы", "1. Pass\n2. Fail", "1. Пароль\n2. Телефон")
+
+
 def test_empty_corner_cell_keeps_columns():
     rows = [_row("", "План А", "План Б"), _row("Цена", "100", "200")]
     assert rich_text(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=rows))) == " | План А | План Б\nЦена | 100 | 200"
