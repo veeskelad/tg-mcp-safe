@@ -68,3 +68,28 @@ def test_service_sender_stays_hidden():
 def test_truncated_and_plain():
     assert serialize.message(_msg(t.PageBlockParagraph(P("а")), part=True))["text_truncated"] is True
     assert serialize.message(_msg(message="обычный"))["text"] == "обычный"
+
+
+def _row(*cells):
+    return t.PageTableRow([t.PageTableCell(text=P(c)) for c in cells])
+
+
+@pytest.mark.parametrize("blocks", [
+    [t.PageBlockParagraph(P("Пароль:")), t.PageBlockList([t.PageListItemText(P("Qwerty123!"))])],
+    [t.PageBlockList([t.PageListItemText(P("Qwerty123!"))])],
+    [t.PageBlockList([t.PageListItemText(P("Qwerty123!"), checkbox=True)])],
+    [t.PageBlockOrderedList([t.PageListOrderedItemText(P("Пароль")), t.PageListOrderedItemText(P("Qwerty123!"))])],
+    [t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Пароль", "Qwerty123!")])],
+    [t.PageBlockTable(title=t.TextEmpty(), rows=[_row("Логин", "Пароль"), _row("bob", "Qwerty123!")])],
+    [t.PageBlockTable(title=P("Доступы сервиса"), rows=[_row("Логин", "Пароль", "Роль"), _row("al", "x", "a"), _row("bob", "Qwerty123!", "b")])],
+])
+def test_password_in_list_or_table_is_masked(blocks):
+    m = _msg(*blocks)
+    d = serialize.message(m)
+    assert "Qwerty123!" not in d["text"] and d["sensitive"] is True
+    assert mguard.is_sensitive(m)
+
+
+def test_price_table_is_not_masked():
+    d = serialize.message(_msg(t.PageBlockTable(title=P("Цены"), rows=[_row("Вода", "50 бат/м3"), _row("Депозит", "5000")])))
+    assert d["text"] == "Цены\nВода | 50 бат/м3\nДепозит | 5000" and "sensitive" not in d

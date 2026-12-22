@@ -60,7 +60,7 @@ _PATTERNS: list[tuple[str, re.Pattern, int]] = [
     # «пароль: x», «token = y», «API key — z»
     ("labeled_secret", re.compile(
         r"(?i)(?<![\w])(?:пароль|парол[ья]|password|passwd|pwd|pass|secret|секрет|token|токен|api[ _-]?key|apikey|access[ _-]?key|secret[ _-]?key|private[ _-]?key|client[ _-]?secret|ключ(?: api)?|pin|пин|cvv|cvc|seed|мнемоник\w*|session[ _-]?string)"
-        r"\s*(?:[:=]|—|–|-\s|is\s|это\s)\s*[\"'`]?"
+        r"\s*(?:[:=|]|—|–|-\s|is\s|это\s)\s*[\"'`]?"
         # «token IS NOT NULL», «password: null»: слово, а не значение
         r"(?!(?:not|null|true|false|none|undefined|empty|missing|required|set|valid|invalid|expired)\b)([^\s\"'`]{3,})"), 1),
     # Коды входа и OTP: число рядом со словом «код».
@@ -130,9 +130,12 @@ def _is_slug(t: str) -> bool:
 
 
 # Пароль без подписи: подпись на своей строке, пара «почта + пароль», строка из одного «парольного» слова.
+# Маркер пункта списка: «- », «• », «3. », «- [x] ».
+_MARK = r"(?:(?:[-*•]|\w{1,4}[.)])[ \t]+(?:\[[ x]\][ \t]+)?)?"
+_MARK_RE = re.compile(r"[ \t]*" + _MARK)
 _PW_LABEL_LINE = re.compile(
-    r"(?im)^[ \t]*(?:мой |твой |ваш |новый |временный )?(?:пароль|парол[ьяи]|password|passwd|pass|pwd|пасс|креды|доступы?|"
-    r"логин[ \t]*(?:/|и)[ \t]*пароль|login[ \t]*/[ \t]*pass(?:word)?|credentials?|creds)[ \t]*[:\-—–]?[ \t]*\n[ \t]*(\S+)")
+    r"(?im)^[ \t]*" + _MARK + r"(?:мой |твой |ваш |новый |временный )?(?:пароль|парол[ьяи]|password|passwd|pass|pwd|пасс|креды|доступы?|"
+    r"логин[ \t]*(?:/|и)[ \t]*пароль|login[ \t]*/[ \t]*pass(?:word)?|credentials?|creds)[ \t]*[:\-—–]?[ \t]*\n[ \t]*" + _MARK + r"(\S+)")
 _EMAIL_PAIR = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+[ \t]*(?:[:/|;,]|[ \t])[ \t]*(\S{6,64})")
 _NOT_PASSWORD = re.compile(
     r"^(?:[a-z][a-z0-9+.-]*://\S+|www\.\S+|t\.me/\S+|[\w.+-]+@[\w-]+\.\S+|[@#/~.]\S*|\S*[/\\]\S*|"
@@ -167,6 +170,9 @@ def _password_like(tok: str, standalone_message: bool) -> bool:
     return symbol and classes >= 3
 
 
+_PW_COLUMN = re.compile(r"(?i)(?:пароль|пароли|пасс|password|passwd|pass|pwd|token|токен|secret|секрет|api[ _-]?key|pin|пин)[ :]*")
+
+
 def _password_findings(text: str) -> list[Finding]:
     out: list[Finding] = []
     for m in _PW_LABEL_LINE.finditer(text):
@@ -177,11 +183,25 @@ def _password_findings(text: str) -> list[Finding]:
     lines = text.split("\n")
     standalone = len([l for l in lines if l.strip()]) == 1
     pos = 0
+    header: list[bool] = []  # какие колонки текущей таблицы подписаны как пароль
     for line in lines:
-        tok = line.strip()
-        if tok and " " not in tok and "\t" not in tok and _password_like(tok, standalone):
-            start = pos + line.index(tok)
-            out.append(Finding("possible_password", start, start + len(tok)))
+        cells = line.split(" | ")  # строка таблицы: каждая ячейка проверяется как отдельная строка
+        cpos = pos
+        if len(cells) == 1 or len(cells) != len(header):
+            header = [bool(_PW_COLUMN.fullmatch(c.strip())) for c in cells] if len(cells) > 1 else []
+            under = [False] * len(cells)
+        else:
+            under = header
+        for i, cell in enumerate(cells):
+            skip = _MARK_RE.match(cell).end()
+            tok = cell[skip:].strip()
+            if tok and " " not in tok and "\t" not in tok and _password_like(tok, standalone and len(cells) == 1):
+                start = cpos + cell.index(tok, skip)
+                out.append(Finding("possible_password", start, start + len(tok)))
+            elif under[i] and tok:
+                start = cpos + cell.index(tok, skip)
+                out.append(Finding("labeled_secret", start, start + len(tok)))
+            cpos += len(cell) + 3
         pos += len(line) + 1
     return out
 
