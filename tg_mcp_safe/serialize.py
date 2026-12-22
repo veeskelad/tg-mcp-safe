@@ -13,7 +13,7 @@ from telethon.tl import types
 
 from .guard import messages as mguard
 from .guard import redact
-from .rich import full_text
+from .rich import full_text, rich_flags
 
 
 def entity_type(e: Any) -> str:
@@ -154,15 +154,7 @@ def message(msg: Any, *, with_sender: bool = True) -> dict | None:
     text = full_text(msg)
     if text:
         d["text"] = redact.redact(text)
-    rm = getattr(msg, "rich_message", None)
-    if rm is not None:
-        d["rich"] = True
-        if rm.part:
-            d["text_truncated"] = True
-        if rm.photos:
-            d["rich_photos"] = len(rm.photos)
-        if rm.documents:
-            d["rich_documents"] = len(rm.documents)
+    d.update(rich_flags(msg))
     r = getattr(msg, "reply_to", None)
     if r is not None and getattr(r, "reply_to_msg_id", None):
         d["reply_to"] = r.reply_to_msg_id
@@ -221,6 +213,7 @@ def dialog(dlg: Any) -> dict:
             d["last"] = {"id": m.id, "date": m.date, "text": redact.SERVICE_MASK}
         else:
             d["last"] = {"id": m.id, "date": m.date, "text": (redact.redact(full_text(m)) or "")[:160] or None}
+            d["last"].update(rich_flags(m))
     return d
 
 

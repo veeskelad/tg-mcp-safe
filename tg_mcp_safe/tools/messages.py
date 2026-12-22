@@ -14,7 +14,7 @@ from ..app import tool, client
 from ..guard import redact
 from ..guard.errors import GuardError
 from ..guard.messages import check_outgoing, deny_if_sensitive, is_service_sender
-from ..rich import full_text
+from ..rich import full_text, rich_flags
 from ..serialize import media, resolve
 from ..serialize import message as ser_message
 
@@ -256,6 +256,7 @@ async def get_scheduled_messages(chat_id: int | str, account: str = None) -> str
             d["text"] = redact.SERVICE_MASK
         elif full_text(m):
             d["text"] = redact.redact(full_text(m))
+            d.update(rich_flags(m))
         md = media(m)
         if md:
             d["media"] = md
@@ -331,6 +332,7 @@ async def get_drafts(account: str = None) -> str:
             d["text"] = redact.SERVICE_MASK
         else:
             d["text"] = redact.redact(full_text(dr))
+            d.update(rich_flags(dr))
         rt = getattr(getattr(dr, "reply_to", None), "reply_to_msg_id", None)
         if rt:
             d["reply_to"] = rt

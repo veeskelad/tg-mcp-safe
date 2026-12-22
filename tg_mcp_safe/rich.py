@@ -16,8 +16,8 @@ from .guard.redact import is_secret_label
 
 _NUM = re.compile(r"\d{1,12}|[A-Za-z]{1,4}")
 _MAX_COLS = 100
+_PASSED = re.compile(r"(?i)pass(?:ed|es)?")
 _REPORT = re.compile(r"(?i)fail(?:ed|ures?|s)?|skip(?:ped|s)?")
-_HEADING = re.compile(r"(?i)логин|login|user(?:[ _-]?name)?|пользователь|имя|name|e-?mail|почта|роль|role|сервис|service|сервер|server|host|хост")
 TABLE_MASK = "‹скрыто: секрет в таблице›"
 UNSUPPORTED = "‹блок не поддерживается›"
 
@@ -74,7 +74,6 @@ def _table(b: Any) -> list[str]:
     out = [_inline(b.title)]
     spans: dict[int, list] = {}  # колонка → [сколько ещё строк занято, ячейка]
     labels: set[int] = set()  # колонки, где выше встретилась подпись секрета
-    first = True
     for row in b.rows:
         grid: dict[int, tuple[str, bool, bool]] = {}  # колонка → (текст, шапка, продолжение объединения)
         for col, sp in list(spans.items()):
@@ -98,23 +97,18 @@ def _table(b: Any) -> list[str]:
         report = any(_REPORT.fullmatch(x[0]) for x in grid.values())
         for col in sorted(grid):
             text, header, cont = grid[col]
-            is_label = is_secret_label(text) and not (report and text.lower().startswith("pass"))
+            is_label = is_secret_label(text) and not (report and _PASSED.fullmatch(text))
             if not cont:
                 # Значение секрета — справа от подписи или под ней. Где именно, по таблице не понять, поэтому
-                # скрываются обе ячейки целиком. Соседи в шапке из трёх и более колонок — названия, не значения.
+                # скрываются обе ячейки целиком, даже если под подписью окажется имя другого поля. Соседи в шапке из трёх и более колонок — названия, не значения.
                 span = [col]
                 while grid.get(span[-1] + 1, ("", False, False))[2]:
                     span.append(span[-1] + 1)
                 secret = not labels.isdisjoint(span) or (after_label and not (header and len(grid) > 2))
                 shown.append(TABLE_MASK if secret and text else text)
-            # «Логин | bob», ниже «Пароль | x»: пара «имя — значение», на строки под ней подпись не действует.
-            pair = col == 0 and not first and not header and len(grid) == 2 and grid.get(1, ("",))[0]
-            pair = pair and not _HEADING.fullmatch(grid[1][0])
-            if is_label and not pair:
+            if is_label:
                 labels.add(col)
             after_label = is_label or (after_label and not text)
-        if sum(bool(x[0]) and not x[2] for x in grid.values()) > 1:
-            first = False  # строка-заголовок таблицы из одной ячейки не в счёт
         if any(shown):
             out.append(" | ".join(shown))
     return out
@@ -166,6 +160,21 @@ def is_incomplete(msg: Any) -> bool:
     """Часть содержимого не видна: Telegram прислал не всё или блок неизвестен."""
     rm = getattr(msg, "rich_message", None)
     return bool(getattr(rm, "part", None)) or UNSUPPORTED in rich_text(msg)
+
+
+def rich_flags(msg: Any) -> dict[str, Any]:
+    """Пометки для ответа агенту: сообщение rich, текст не весь, сколько вложений."""
+    rm = getattr(msg, "rich_message", None)
+    if rm is None:
+        return {}
+    d: dict[str, Any] = {"rich": True}
+    if rm.part:
+        d["text_truncated"] = True
+    if rm.photos:
+        d["rich_photos"] = len(rm.photos)
+    if rm.documents:
+        d["rich_documents"] = len(rm.documents)
+    return d
 
 
 def full_text(msg: Any) -> str:

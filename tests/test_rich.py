@@ -118,7 +118,7 @@ def test_key_value_table():
     assert "qwerty" not in serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=[head])))["text"]
     rows = [_row("Логин", "bob"), _row("Пароль", "qwerty"), _row("Сервер", "db1")]
     lines = serialize.message(_msg(t.PageBlockTable(title=t.TextEmpty(), rows=rows)))["text"].split("\n")
-    assert lines[0] == "Логин | bob" and "qwerty" not in lines[1] and lines[2] == "Сервер | db1"
+    assert lines[0] == "Логин | bob" and "qwerty" not in lines[1] and lines[2].endswith("| db1")
 
 
 @pytest.mark.parametrize("rows", [
@@ -132,6 +132,8 @@ def test_key_value_table():
     [("Login", "Pass", "Failover host"), ("bob", "qwerty", "db2")],
     [("Сервис", "db"), ("Пароль", "Логин"), ("qwerty", "bob")],
     [("Ключ доступа", "qwerty")],
+    [("Сервис", "db"), ("Пароль", "Токен"), ("qwerty", "x")],
+    [("Login", "Password", "Failed"), ("bob", "qwerty", "2")],
     [("Логин", "Пар\u00adоль"), ("bob", "qwerty")],
     [("Логин", "Пapoль"), ("bob", "qwerty")],
 ])
