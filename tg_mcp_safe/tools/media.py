@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp.types import ImageContent, TextContent
-from telethon import events, functions, types, utils
+from telethon import errors as tg_errors, events, functions, types, utils
 
 from .. import app, video
 from ..app import Rich, client, tool
@@ -362,7 +362,13 @@ async def transcribe_voice(chat_id: int | str, message_id: int, account: str = N
     # Обработчик ставится до запроса: обновление может прийти раньше ответа.
     cl.add_event_handler(on_update, events.Raw(types.UpdateTranscribedAudio))
     try:
-        res = await cl(functions.messages.TranscribeAudioRequest(peer=ent, msg_id=message_id))
+        try:
+            res = await cl(functions.messages.TranscribeAudioRequest(peer=ent, msg_id=message_id))
+        except tg_errors.RPCError as exc:
+            if "MSG_VOICE_TOO_LONG" not in str(exc.message):
+                raise
+            raise GuardError("too_long", "Telegram не расшифровывает такие длинные голосовые: "
+                                         "используйте download_media") from None
         tid, text, pending = res.transcription_id, res.text, bool(res.pending)
         try:
             async with asyncio.timeout(TRANSCRIBE_WAIT_S):
