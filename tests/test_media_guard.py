@@ -117,3 +117,19 @@ async def test_download_traversal_stays_in_dir(env):
     assert p.parent == dl.resolve() and p.exists()
     assert p.name == "x.jpg"
     assert res["size"] == 6 and res["mime"] == "image/jpeg"
+
+
+async def test_download_media_with_random_filename_allowed(env):
+    fake, _, dl = env
+    doc = types.Document(
+        id=42, access_hash=0, file_reference=b"", date=None,
+        mime_type="video/mp4", size=1024, dc_id=2,
+        attributes=[types.DocumentAttributeFilename(file_name="aB3dEf6hIj9kLm2nOp5qRs8tUv 02-01-31_1.mp4")],
+    )
+    fake.messages[3] = SimpleNamespace(
+        id=3, sender_id=555, chat_id=555, peer_id=None, message="обычное видео",
+        media=types.MessageMediaDocument(document=doc), reply_markup=None,
+    )
+    res = json.loads(await media.download_media(chat_id=555, message_id=3))
+    assert res["ok"] is True
+    assert Path(res["path"]).parent == dl

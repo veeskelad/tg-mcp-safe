@@ -149,3 +149,30 @@ async def test_events_no_text_and_service_flag(monkeypatch):
     assert "12345" not in json.dumps(r, ensure_ascii=False)
     s = _out(await events.wait_for_settled_message(settle_ms=0, max_wait_ms=0))
     assert s["chat_id"] == SERVICE and s["service"] is True and s["message_count"] == 1
+
+
+def _video_msg(mid, sender, caption, file_name):
+    doc = types.Document(
+        id=mid, access_hash=0, file_reference=b"", date=NOW,
+        mime_type="video/mp4", size=1024, dc_id=2,
+        attributes=[types.DocumentAttributeFilename(file_name=file_name)],
+    )
+    m = _msg(mid, sender, caption)
+    m.media = types.MessageMediaDocument(document=doc)
+    return m
+
+
+async def test_forward_media_with_random_filename_allowed(fake):
+    fn = "aB3dEf6hIj9kLm2nOp5qRs8tUv 02-01-31_1.mp4"
+    fake.history[FRIEND][9] = _video_msg(9, FRIEND, "Ну не чудеса ли", fn)
+    r = _out(await messages.forward_messages(from_chat_id=FRIEND, message_ids=[9], to_chat_id=FRIEND))
+    assert r["ok"] is True
+    assert any(c[0] == "forward" for c in fake.calls)
+
+
+async def test_forward_media_with_secret_caption_still_denied(fake):
+    fn = "aB3dEf6hIj9kLm2nOp5qRs8tUv 02-01-31_1.mp4"
+    fake.history[FRIEND][10] = _video_msg(10, FRIEND, "ключ " + TOKEN, fn)
+    r = _out(await messages.forward_messages(from_chat_id=FRIEND, message_ids=[10], to_chat_id=FRIEND))
+    assert r["error"]["code"] == "sensitive_message"
+    assert not any(c[0] == "forward" for c in fake.calls)
