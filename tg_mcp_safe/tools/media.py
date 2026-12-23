@@ -9,6 +9,8 @@ import io
 import logging
 import mimetypes
 import os
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +74,39 @@ async def _get_message(cl: Any, chat_id: int | str, message_id: int) -> tuple[An
     return ent, msg
 
 
+
+_VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
+
+
+def _is_video_path(path: Path) -> bool:
+    mime = mimetypes.guess_type(path.name)[0] or ""
+    return mime.startswith("video/") or path.suffix.lower() in _VIDEO_EXT
+
+
+async def _send_one(cl: Any, ent: Any, path: Path, caption: str | None) -> Any:
+    """Видео уходит с размерами, длительностью и превью.
+
+    Без hachoir Telethon ставит видео DocumentAttributeVideo(0, 1, 1), и Telegram на телефоне
+    растягивает кадр. Если ffprobe не разобрал файл, отправляем как раньше.
+    """
+    if not _is_video_path(path):
+        return await cl.send_file(ent, str(path), caption=caption)
+    meta = await asyncio.to_thread(video.probe, path)
+    if meta is None:
+        return await cl.send_file(ent, str(path), caption=caption)
+    w, h, duration = meta
+    attr = types.DocumentAttributeVideo(duration=duration, w=w, h=h, supports_streaming=True)
+    tmp = tempfile.mkdtemp(prefix="tgmcp-thumb-")
+    try:
+        thumb = Path(tmp) / "thumb.jpg"
+        has_thumb = await asyncio.to_thread(video.thumbnail, path, thumb)
+        extra = {"thumb": str(thumb)} if has_thumb else {}
+        return await cl.send_file(ent, str(path), caption=caption, attributes=[attr],
+                                  supports_streaming=True, **extra)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 async def _send_paths(chat_id: int | str, paths: list[str], caption: str | None, account: str | None) -> dict:
     if not 2 <= len(paths) <= 10:
         raise GuardError("bad_request", "в альбоме должно быть от 2 до 10 файлов")
@@ -93,7 +128,7 @@ async def send_file(chat_id: int | str, file_path: str | list[str], caption: str
     path = app.files.resolve_upload(file_path)
     cl = client(account)
     ent = await resolve(cl, chat_id)
-    sent = await cl.send_file(ent, str(path), caption=caption)
+    sent = await _send_one(cl, ent, Path(path), caption)
     return {"ok": True, "chat_id": chat_id, "file": path.name, **_ids(sent)}
 
 
