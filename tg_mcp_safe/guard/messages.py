@@ -59,11 +59,6 @@ def message_texts(msg: Any) -> Iterable[str]:
             data = getattr(b, "data", None)
             if isinstance(data, bytes):
                 yield data.decode("utf-8", "ignore")
-    doc = getattr(media, "document", None) if media is not None else None
-    for a in getattr(doc, "attributes", []) or []:
-        fn = getattr(a, "file_name", None)
-        if fn:
-            yield fn
 
 
 def is_sensitive(msg: Any) -> bool:
