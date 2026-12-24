@@ -175,3 +175,38 @@ def test_channel_toggles(fc):
     assert run(channels.set_discussion_group(chat_id=-1005))["ok"]
     assert [x[0] for x in c.calls] == ["ToggleSignaturesRequest", "ToggleNoForwardsRequest", "SetDiscussionGroupRequest"]
     assert c.calls[1][1].enabled is True
+
+
+def test_send_post_video_has_size_and_duration(fc, monkeypatch):
+    c, root = fc
+    (root / "clip.mp4").write_bytes(b"mp4")
+
+    async def fake_run(*cmd, timeout=60):
+        if cmd[0] == channels.FFPROBE:
+            return json.dumps({"streams": [{"width": 1080, "height": 1920, "side_data_list": [{"rotation": -90}]}],
+                               "format": {"duration": "41.2"}}).encode()
+        Path(cmd[-1]).write_bytes(b"jpg")
+        return b""
+    monkeypatch.setattr(channels, "_run", fake_run)
+    r = run(channels.send_post(chat_id=-1005, html="x", file_path=str(root / "clip.mp4")))
+    kw = c.calls[0][2]
+    assert r["ok"] and kw["thumb"].endswith("thumb.jpg") and kw["supports_streaming"] is True
+    a = kw["attributes"][0]
+    assert (a.w, a.h, a.duration, a.supports_streaming) == (1920, 1080, 41.2, True)
+
+
+def test_send_post_unreadable_video_still_sent(fc, monkeypatch):
+    c, root = fc
+    (root / "clip.mp4").write_bytes(b"mp4")
+
+    async def broken(*cmd, timeout=60):
+        return None
+    monkeypatch.setattr(channels, "_run", broken)
+    r = run(channels.send_post(chat_id=-1005, file_path=str(root / "clip.mp4")))
+    assert r["ok"] and "attributes" not in c.calls[0][2]
+
+
+def test_send_post_photo_gets_no_video_fields(fc):
+    c, root = fc
+    run(channels.send_post(chat_id=-1005, file_path=str(root / "photo.jpg")))
+    assert "attributes" not in c.calls[0][2] and "thumb" not in c.calls[0][2]

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,8 @@ from .. import serialize
 from ..serialize import resolve
 
 FFMPEG = "/usr/bin/ffmpeg"
+FFPROBE = "/usr/bin/ffprobe"
+VIDEO = {".mp4", ".mov", ".m4v"}
 
 
 def _visible(text_html: str | None) -> str | None:
@@ -46,6 +49,44 @@ async def _webp_to_jpeg(src: Path, tmp: str) -> Path:
     return out
 
 
+async def _run(*cmd: str, timeout: float = 60) -> bytes | None:
+    """Вывод команды или None, если она не запустилась, упала или не уложилась в срок."""
+    try:
+        proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    except OSError:
+        return None
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        return None
+    return out if proc.returncode == 0 else None
+
+
+async def _video_kwargs(src: Path, tmp: str) -> dict:
+    """Размеры, длительность и обложка видео. Без них Telethon шлёт 1×1 и 0 с, и клиенты рисуют квадрат.
+    Не прочиталось: пустой dict, видео уходит как раньше."""
+    raw = await _run(FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                     "stream=width,height:stream_side_data=rotation:format=duration", "-of", "json", str(src))
+    try:
+        info = json.loads(raw or b"")
+        stream = info["streams"][0]
+        w, h, duration = int(stream["width"]), int(stream["height"]), float(info["format"]["duration"])
+        turn = next((int(d["rotation"]) for d in stream.get("side_data_list", []) if "rotation" in d), 0)
+    except (ValueError, KeyError, IndexError, TypeError):
+        return {}
+    if turn % 180:
+        w, h = h, w
+    kw: dict = {"attributes": [types.DocumentAttributeVideo(duration=duration, w=w, h=h, supports_streaming=True)],
+                "supports_streaming": True}
+    thumb = Path(tmp) / "thumb.jpg"
+    await _run(FFMPEG, "-v", "error", "-ss", f"{min(2.0, duration / 3):.2f}", "-i", str(src), "-frames:v", "1",
+               "-vf", "scale=320:320:force_original_aspect_ratio=decrease", "-q:v", "4", str(thumb))
+    if thumb.is_file():
+        kw["thumb"] = str(thumb)
+    return kw
+
+
 @tool(destructive=True)
 async def send_post(chat_id: int | str, html: str = None, file_path: str = None, as_document: bool = False,
                     link_preview: bool = False, account: str = None) -> str:
@@ -64,8 +105,9 @@ async def send_post(chat_id: int | str, html: str = None, file_path: str = None,
         send = path
         if path.suffix.lower() == ".webp" and not as_document:
             send = await _webp_to_jpeg(path, tmp)
+        extra = await _video_kwargs(path, tmp) if path.suffix.lower() in VIDEO and not as_document else {}
         msg = await cl.send_file(ent, str(send), caption=html or None, parse_mode="html",
-                                 force_document=as_document)
+                                 force_document=as_document, **extra)
     return {"ok": True, "chat_id": chat_id, "message_id": msg.id, "file": path.name}
 
 
