@@ -7,7 +7,7 @@ import tg_mcp_safe.tools  # noqa: F401
 from tg_mcp_safe.app import mcp
 
 # Свои инструменты сверх эталона chigwell; всё остальное должно совпасть с эталоном.
-EXTRA_TOOLS = {"send_post", "get_custom_emoji_set", "get_boosts_status", "set_chat_reactions", "get_media_content", "set_chat_username",
+EXTRA_TOOLS = {"create_upload", "send_post", "get_custom_emoji_set", "get_boosts_status", "set_chat_reactions", "get_media_content", "set_chat_username",
                "toggle_signatures", "toggle_content_protection", "set_discussion_group", "create_invite_link",
                "list_invite_links", "revoke_invite_link", "list_join_requests", "answer_join_request",
                "get_message_views", "get_channel_stats", "delete_channel",
@@ -36,9 +36,9 @@ def test_same_names():
 
 
 # Свои необязательные параметры поверх совместимых: старые вызовы работают как раньше.
-EXTRA_PARAMS = {"send_file": {"reply_to", "base64", "filename"}, "send_album": {"reply_to"}}
+EXTRA_PARAMS = {"send_file": {"reply_to", "base64", "filename", "upload_id"}, "send_album": {"reply_to", "upload_ids"}}
 # Стали необязательными (второй источник файла): старые вызовы их по-прежнему передают.
-RELAXED_REQUIRED = {"send_file": {"file_path"}}
+RELAXED_REQUIRED = {"send_file": {"file_path"}, "send_album": {"file_paths"}}
 
 
 def test_same_params():

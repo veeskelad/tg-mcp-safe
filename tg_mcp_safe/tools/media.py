@@ -17,7 +17,7 @@ from typing import Any
 from mcp.types import ImageContent, TextContent
 from telethon import errors as tg_errors, events, functions, types, utils
 
-from .. import app, video
+from .. import app, uploads, video
 from ..app import Rich, client, tool
 from ..guard import redact
 from ..guard.files import _TEXT_EXT, check_name, clean_name
@@ -139,9 +139,16 @@ def stage_base64(b64: str, filename: str, tmp: str) -> Path:
         raise GuardError("bad_request", "пустой файл")
     if len(data) > MAX_BASE64_UPLOAD:
         raise GuardError("too_large", "файл больше 1 МБ: для base64 предел 1 МБ")
+    return stage_bytes(data, filename, tmp)
+
+
+def stage_bytes(data: bytes, filename: str | None, tmp: str) -> Path:
+    """Общая проверка присланного файла (base64 или create_upload): тип по содержимому, чистое имя, креды."""
     ext = _sniff(data)
     if ext is None:
-        raise GuardError("unsupported_type", "base64 принимает только JPEG, PNG, GIF, WebP, PDF, MP4 и текст UTF-8")
+        raise GuardError("unsupported_type", "принимаются только JPEG, PNG, GIF, WebP, PDF, MP4 и текст UTF-8")
+    if ext in _TEXT_EXT and len(data) > MAX_BASE64_UPLOAD:
+        raise GuardError("too_large", "текстовый файл больше 1 МБ не проверить на креды")
     check_name(Path(str(filename or "file").replace("\\", "/")).name)  # до очистки: «.env» не должно стать «env.txt»
     name = clean_name(filename or "file")
     stem, given = Path(name).stem or "file", Path(name).suffix.lower()
@@ -207,13 +214,14 @@ async def _send_paths(chat_id: int | str, paths: list[str], caption: str | None,
 
 @tool(destructive=True)
 async def send_file(chat_id: int | str, file_path: str | list[str] = None, caption: str = None, account: str = None,
-                    reply_to: int = None, base64: str = None, filename: str = None) -> str:
+                    reply_to: int = None, base64: str = None, filename: str = None, upload_id: str = None) -> str:
     """Send a file to a chat. Source is exactly one of: file_path (server's allowed folders; a list of 2-10 paths
-    is sent as an album) or base64 + filename (up to 1 MB decoded; JPEG/PNG/GIF/WebP/PDF/MP4/UTF-8 text, type is
-    checked by content). reply_to: message id to reply to, or a forum topic id to post into that topic.
+    is sent as an album), base64 + filename (up to 1 MB decoded) or upload_id from create_upload (up to 20 MB).
+    Accepted: JPEG/PNG/GIF/WebP/PDF/MP4/UTF-8 text, type is checked by content.
+    reply_to: message id to reply to, or a forum topic id to post into that topic.
     Returns JSON: ok, message_id(s)."""
-    if (file_path is None) == (base64 is None):
-        raise GuardError("bad_request", "нужен ровно один источник: file_path или base64")
+    if sum(x is not None for x in (file_path, base64, upload_id)) != 1:
+        raise GuardError("bad_request", "нужен ровно один источник: file_path, base64 или upload_id")
     if isinstance(file_path, list):
         return await _send_paths(chat_id, file_path, caption, account, reply_to)
     check_outgoing(caption, field="подпись")
@@ -228,6 +236,8 @@ async def send_file(chat_id: int | str, file_path: str | list[str] = None, capti
             return {"ok": True, "chat_id": chat_id, "file": path.name, **_ids(sent)}
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+    if upload_id is not None:
+        return await _send_uploads(chat_id, [upload_id], caption, account, reply_to)
     path = app.files.resolve_upload(file_path)
     cl = client(account)
     ent = await resolve(cl, chat_id)
@@ -235,14 +245,63 @@ async def send_file(chat_id: int | str, file_path: str | list[str] = None, capti
     return {"ok": True, "chat_id": chat_id, "file": path.name, **_ids(sent)}
 
 
+async def _send_uploads(chat_id: int | str, ids: list[str], caption: str | None, account: str | None,
+                        reply_to: int | None) -> dict:
+    """Отправить файлы загрузок create_upload; загрузки удаляются только после успешной отправки."""
+    if not ids or len(ids) > 10 or len(set(ids)) != len(ids):
+        raise GuardError("bad_request", "upload_ids: от 1 до 10 разных id")
+    check_outgoing(caption, field="подпись")
+    reply_to = check_reply_to(reply_to)
+    tmp = tempfile.mkdtemp(prefix="tgmcp-up-")
+    try:
+        paths = []
+        for i, uid in enumerate(ids):
+            slot, data = uploads.take(uid)
+            sub = Path(tmp) / str(i); sub.mkdir()
+            paths.append(stage_bytes(data, slot.filename, str(sub)))
+        cl = client(account)
+        ent = await resolve(cl, chat_id)
+        if len(paths) == 1:
+            sent = await _send_one(cl, ent, paths[0], caption, reply_to)
+        else:
+            sent = await cl.send_file(ent, [str(p) for p in paths], caption=caption,
+                                      **({"reply_to": reply_to} if reply_to else {}))
+        for uid in ids:
+            uploads.release(uid)
+        out = {"ok": True, "chat_id": chat_id, **_ids(sent)}
+        out["files" if len(paths) > 1 else "file"] = len(paths) if len(paths) > 1 else paths[0].name
+        return out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @tool(destructive=True)
-async def send_album(chat_id: int | str, file_paths: list[str], caption: str = None, account: str = None,
-                     reply_to: int = None) -> str:
-    """Send 2-10 photos/videos from the server's allowed folders as one album. Caption shows on the first item.
+async def send_album(chat_id: int | str, file_paths: list[str] = None, caption: str = None, account: str = None,
+                     reply_to: int = None, upload_ids: list[str] = None) -> str:
+    """Send 2-10 photos/videos as one album: file_paths from the server's allowed folders or upload_ids from
+    create_upload (exactly one of them). Caption shows on the first item.
     reply_to: message id to reply to, or a forum topic id to post into that topic. Returns JSON: ok, message_ids."""
+    if (file_paths is None) == (upload_ids is None):
+        raise GuardError("bad_request", "нужен ровно один источник: file_paths или upload_ids")
+    if upload_ids is not None:
+        if not isinstance(upload_ids, list) or not 2 <= len(upload_ids) <= 10:
+            raise GuardError("bad_request", "в альбоме должно быть от 2 до 10 файлов")
+        return await _send_uploads(chat_id, upload_ids, caption, account, reply_to)
     if not isinstance(file_paths, list):
         raise GuardError("bad_request", "file_paths должен быть списком")
     return await _send_paths(chat_id, file_paths, caption, account, reply_to)
+
+
+@tool(idempotent=False, open_world=False)
+async def create_upload(filename: str = None) -> str:
+    """Get a one-time URL to upload one file (up to 20 MB) with HTTP PUT (raw bytes as the request body), e.g.
+    curl -T file.png "<url>". The URL works once within 10 minutes. Then pass upload_id to send_file (upload_id)
+    or send_album (upload_ids). The file is deleted after sending or after 1 hour.
+    Returns JSON: upload_id, url, method, max_bytes, expires_in_sec."""
+    return uploads.create(filename)
+
+
+uploads.register(app.mcp)
 
 
 @tool(destructive=True)
