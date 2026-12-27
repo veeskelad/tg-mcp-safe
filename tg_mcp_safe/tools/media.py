@@ -20,7 +20,7 @@ from telethon import errors as tg_errors, events, functions, types, utils
 from .. import app, video
 from ..app import Rich, client, tool
 from ..guard import redact
-from ..guard.files import _TEXT_EXT
+from ..guard.files import _TEXT_EXT, check_name, clean_name
 from ..guard.errors import GuardError
 from ..guard.messages import check_outgoing, deny_if_sensitive, is_service_sender
 from ..serialize import media as media_info, resolve
@@ -83,17 +83,102 @@ def _is_video_path(path: Path) -> bool:
     return mime.startswith("video/") or path.suffix.lower() in _VIDEO_EXT
 
 
-async def _send_one(cl: Any, ent: Any, path: Path, caption: str | None) -> Any:
+def check_reply_to(reply_to: Any) -> int | None:
+    """id сообщения или темы форума: файл уходит ответом на него, в форуме — в эту тему."""
+    if reply_to is None:
+        return None
+    if isinstance(reply_to, bool) or not isinstance(reply_to, int) or reply_to <= 0:
+        raise GuardError("bad_request", "reply_to: положительный id сообщения или темы")
+    return reply_to
+
+
+MAX_BASE64_UPLOAD = 1024 * 1024
+
+# Сигнатуры содержимого: расширение берётся отсюда, а не из присланного имени.
+_MAGIC = [
+    (b"\xff\xd8\xff", ".jpg"),
+    (b"\x89PNG\r\n\x1a\n", ".png"),
+    (b"GIF87a", ".gif"),
+    (b"GIF89a", ".gif"),
+    (b"%PDF-", ".pdf"),
+]
+
+
+def _sniff(data: bytes) -> str | None:
+    for sig, ext in _MAGIC:
+        if data.startswith(sig):
+            return ext
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if data[4:8] == b"ftyp":
+        return ".mp4"
+    if b"\x00" not in data:
+        try:
+            data.decode("utf-8")
+            return ".txt"
+        except UnicodeDecodeError:
+            return None
+    return None
+
+
+def stage_base64(b64: str, filename: str, tmp: str) -> Path:
+    """Проверить присланный base64 и положить во временную папку под чистым именем.
+
+    Лимит 1 МБ после декодирования, тип по содержимому (картинка, PDF, mp4, текст UTF-8),
+    имя без путей и с расширением по типу, текст и PDF проверяются на креды.
+    """
+    if not isinstance(b64, str) or not b64.strip():
+        raise GuardError("bad_request", "пустой base64")
+    if len(b64) > (MAX_BASE64_UPLOAD * 4) // 3 + 1024:
+        raise GuardError("too_large", "base64 больше 1 МБ после декодирования")
+    try:
+        data = base64.b64decode("".join(b64.split()), validate=True)
+    except (ValueError, TypeError):
+        raise GuardError("bad_request", "base64 не декодируется") from None
+    if not data:
+        raise GuardError("bad_request", "пустой файл")
+    if len(data) > MAX_BASE64_UPLOAD:
+        raise GuardError("too_large", "файл больше 1 МБ: для base64 предел 1 МБ")
+    ext = _sniff(data)
+    if ext is None:
+        raise GuardError("unsupported_type", "base64 принимает только JPEG, PNG, GIF, WebP, PDF, MP4 и текст UTF-8")
+    check_name(Path(str(filename or "file").replace("\\", "/")).name)  # до очистки: «.env» не должно стать «env.txt»
+    name = clean_name(filename or "file")
+    stem, given = Path(name).stem or "file", Path(name).suffix.lower()
+    if ext == ".txt" and given in _TEXT_EXT and given:
+        ext = given
+    if ext == ".jpg" and given == ".jpeg":
+        ext = ".jpeg"
+    name = stem + ext
+    check_name(name)
+    text = None
+    if ext == ".pdf":
+        text, _, err = _pdf_text(data)
+        if text is None:
+            raise GuardError("unscannable", "PDF не проверить на креды (зашифрован или битый)")
+    elif ext in _TEXT_EXT:
+        text = data.decode("utf-8")
+    if text:
+        findings = redact.detect(text)
+        if findings:
+            raise GuardError("file_contains_secret", "в файле найдены креды: " + ", ".join(findings))
+    path = Path(tmp) / name
+    path.write_bytes(data)
+    return path
+
+
+async def _send_one(cl: Any, ent: Any, path: Path, caption: str | None, reply_to: int | None = None) -> Any:
     """Видео уходит с размерами, длительностью и превью.
 
     Без hachoir Telethon ставит видео DocumentAttributeVideo(0, 1, 1), и Telegram на телефоне
     растягивает кадр. Если ffprobe не разобрал файл, отправляем как раньше.
     """
+    rt = {"reply_to": reply_to} if reply_to else {}
     if not _is_video_path(path):
-        return await cl.send_file(ent, str(path), caption=caption)
+        return await cl.send_file(ent, str(path), caption=caption, **rt)
     meta = await asyncio.to_thread(video.probe, path)
     if meta is None:
-        return await cl.send_file(ent, str(path), caption=caption)
+        return await cl.send_file(ent, str(path), caption=caption, **rt)
     w, h, duration = meta
     attr = types.DocumentAttributeVideo(duration=duration, w=w, h=h, supports_streaming=True)
     tmp = tempfile.mkdtemp(prefix="tgmcp-thumb-")
@@ -102,43 +187,62 @@ async def _send_one(cl: Any, ent: Any, path: Path, caption: str | None) -> Any:
         has_thumb = await asyncio.to_thread(video.thumbnail, path, thumb)
         extra = {"thumb": str(thumb)} if has_thumb else {}
         return await cl.send_file(ent, str(path), caption=caption, attributes=[attr],
-                                  supports_streaming=True, **extra)
+                                  supports_streaming=True, **extra, **rt)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-async def _send_paths(chat_id: int | str, paths: list[str], caption: str | None, account: str | None) -> dict:
+async def _send_paths(chat_id: int | str, paths: list[str], caption: str | None, account: str | None,
+                      reply_to: int | None = None) -> dict:
     if not 2 <= len(paths) <= 10:
         raise GuardError("bad_request", "в альбоме должно быть от 2 до 10 файлов")
     check_outgoing(caption, field="подпись")
+    reply_to = check_reply_to(reply_to)
     resolved = [str(app.files.resolve_upload(p)) for p in paths]
     cl = client(account)
     ent = await resolve(cl, chat_id)
-    sent = await cl.send_file(ent, resolved, caption=caption)
+    sent = await cl.send_file(ent, resolved, caption=caption, **({"reply_to": reply_to} if reply_to else {}))
     return {"ok": True, "chat_id": chat_id, "files": len(resolved), **_ids(sent)}
 
 
 @tool(destructive=True)
-async def send_file(chat_id: int | str, file_path: str | list[str], caption: str = None, account: str = None) -> str:
-    """Send a file from the server's allowed folders to a chat; a list of 2-10 paths is sent as an album.
+async def send_file(chat_id: int | str, file_path: str | list[str] = None, caption: str = None, account: str = None,
+                    reply_to: int = None, base64: str = None, filename: str = None) -> str:
+    """Send a file to a chat. Source is exactly one of: file_path (server's allowed folders; a list of 2-10 paths
+    is sent as an album) or base64 + filename (up to 1 MB decoded; JPEG/PNG/GIF/WebP/PDF/MP4/UTF-8 text, type is
+    checked by content). reply_to: message id to reply to, or a forum topic id to post into that topic.
     Returns JSON: ok, message_id(s)."""
+    if (file_path is None) == (base64 is None):
+        raise GuardError("bad_request", "нужен ровно один источник: file_path или base64")
     if isinstance(file_path, list):
-        return await _send_paths(chat_id, file_path, caption, account)
+        return await _send_paths(chat_id, file_path, caption, account, reply_to)
     check_outgoing(caption, field="подпись")
+    reply_to = check_reply_to(reply_to)
+    if base64 is not None:
+        tmp = tempfile.mkdtemp(prefix="tgmcp-b64-")
+        try:
+            path = stage_base64(base64, filename, tmp)
+            cl = client(account)
+            ent = await resolve(cl, chat_id)
+            sent = await _send_one(cl, ent, path, caption, reply_to)
+            return {"ok": True, "chat_id": chat_id, "file": path.name, **_ids(sent)}
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     path = app.files.resolve_upload(file_path)
     cl = client(account)
     ent = await resolve(cl, chat_id)
-    sent = await _send_one(cl, ent, Path(path), caption)
+    sent = await _send_one(cl, ent, Path(path), caption, reply_to)
     return {"ok": True, "chat_id": chat_id, "file": path.name, **_ids(sent)}
 
 
 @tool(destructive=True)
-async def send_album(chat_id: int | str, file_paths: list[str], caption: str = None, account: str = None) -> str:
+async def send_album(chat_id: int | str, file_paths: list[str], caption: str = None, account: str = None,
+                     reply_to: int = None) -> str:
     """Send 2-10 photos/videos from the server's allowed folders as one album. Caption shows on the first item.
-    Returns JSON: ok, message_ids."""
+    reply_to: message id to reply to, or a forum topic id to post into that topic. Returns JSON: ok, message_ids."""
     if not isinstance(file_paths, list):
         raise GuardError("bad_request", "file_paths должен быть списком")
-    return await _send_paths(chat_id, file_paths, caption, account)
+    return await _send_paths(chat_id, file_paths, caption, account, reply_to)
 
 
 @tool(destructive=True)

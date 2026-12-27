@@ -31,6 +31,21 @@ _TEXT_EXT = {
 }
 
 
+def check_name(name: str) -> None:
+    """Имя похоже на файл с секретами — отказ (общая проверка для путей и присланных файлов)."""
+    low = name.lower()
+    for pat in _DENY_NAMES:
+        if fnmatch.fnmatch(low, pat):
+            raise GuardError("file_denied", "имя файла похоже на файл с секретами")
+
+
+def clean_name(name: str) -> str:
+    """Только базовое имя, без путей, скрытых точек и странных символов; не длиннее 100 знаков."""
+    base = Path(str(name).replace("\\", "/")).name
+    base = re.sub(r"[^\w.\- ]", "_", base).strip().lstrip(".")
+    return base[:100] or "file"
+
+
 class FileGuard:
     def __init__(self, roots: list[str], download_dir: str | None):
         self.roots = [Path(r).expanduser().resolve(strict=True) for r in roots if r]
@@ -44,10 +59,7 @@ class FileGuard:
         for part in rel.parts:
             if part.startswith("."):
                 raise GuardError("file_denied", "скрытые файлы и папки отправлять нельзя")
-        name = p.name.lower()
-        for pat in _DENY_NAMES:
-            if fnmatch.fnmatch(name, pat):
-                raise GuardError("file_denied", "имя файла похоже на файл с секретами")
+        check_name(p.name)
 
     def resolve_upload(self, file_path: str) -> Path:
         if not self.roots:

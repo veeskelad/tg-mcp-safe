@@ -89,16 +89,20 @@ async def _video_kwargs(src: Path, tmp: str) -> dict:
 
 @tool(destructive=True)
 async def send_post(chat_id: int | str, html: str = None, file_path: str = None, as_document: bool = False,
-                    link_preview: bool = False, account: str = None) -> str:
+                    link_preview: bool = False, account: str = None, reply_to: int = None) -> str:
     """Post HTML (Telegram HTML incl. <tg-emoji emoji-id="ID">ALT</tg-emoji>) as text, or as the caption of a file
-    from the server's allowed folders. .webp is sent as a photo unless as_document. Returns JSON: ok, message_id."""
+    from the server's allowed folders. .webp is sent as a photo unless as_document. reply_to: message id to reply to,
+    or a forum topic id to post into that topic. Returns JSON: ok, message_id."""
     if not html and not file_path:
         raise GuardError("bad_request", "нужен html, file_path или оба")
     check_outgoing(_visible(html), field="текст поста")
+    from .media import check_reply_to
+    reply_to = check_reply_to(reply_to)
+    rt = {"reply_to": reply_to} if reply_to else {}
     cl = client(account)
     ent = await resolve(cl, chat_id)
     if not file_path:
-        msg = await cl.send_message(ent, html, parse_mode="html", link_preview=link_preview)
+        msg = await cl.send_message(ent, html, parse_mode="html", link_preview=link_preview, **rt)
         return {"ok": True, "chat_id": chat_id, "message_id": msg.id}
     path = app.files.resolve_upload(file_path)
     with tempfile.TemporaryDirectory(prefix="tgpost-") as tmp:
@@ -107,7 +111,7 @@ async def send_post(chat_id: int | str, html: str = None, file_path: str = None,
             send = await _webp_to_jpeg(path, tmp)
         extra = await _video_kwargs(path, tmp) if path.suffix.lower() in VIDEO and not as_document else {}
         msg = await cl.send_file(ent, str(send), caption=html or None, parse_mode="html",
-                                 force_document=as_document, **extra)
+                                 force_document=as_document, **extra, **rt)
     return {"ok": True, "chat_id": chat_id, "message_id": msg.id, "file": path.name}
 
 

@@ -35,13 +35,26 @@ def test_same_names():
     assert EXTRA_TOOLS <= ours
 
 
+# Свои необязательные параметры поверх совместимых: старые вызовы работают как раньше.
+EXTRA_PARAMS = {"send_file": {"reply_to", "base64", "filename"}, "send_album": {"reply_to"}}
+# Стали необязательными (второй источник файла): старые вызовы их по-прежнему передают.
+RELAXED_REQUIRED = {"send_file": {"file_path"}}
+
+
 def test_same_params():
     ours = _ours()
     bad = {}
     for name, ref in REF.items():
         if name not in ours:
             continue
-        a, b = _norm(ours[name].inputSchema), _norm(ref["inputSchema"])
+        (props, req), b = _norm(ours[name].inputSchema), _norm(ref["inputSchema"])
+        extra = EXTRA_PARAMS.get(name, set())
+        props = {k: v for k, v in props.items() if k not in extra}
+        relaxed = RELAXED_REQUIRED.get(name, set())
+        ref_props = {k: v for k, v in b[0].items() if k not in relaxed}
+        props = {k: v for k, v in props.items() if k not in relaxed}
+        assert extra.isdisjoint(req), (name, "новый параметр не должен быть обязательным")
+        a, b = (props, sorted(set(req) | (relaxed & set(b[1])))), (ref_props, b[1])
         if a != b:
             bad[name] = {"ours": a, "ref": b}
     assert not bad, json.dumps(bad, ensure_ascii=False, indent=1)
