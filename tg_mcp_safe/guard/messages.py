@@ -56,9 +56,25 @@ def message_texts(msg: Any) -> Iterable[str]:
                 v = getattr(b, attr, None)
                 if isinstance(v, str):
                     yield v
+
+
+def _callback_data(msg: Any) -> Iterable[str]:
+    """Скрытые данные inline-кнопок (до 64 байт, человек их не видит)."""
+    markup = getattr(msg, "reply_markup", None)
+    for row in getattr(markup, "rows", []) or []:
+        for b in getattr(row, "buttons", []) or []:
             data = getattr(b, "data", None)
             if isinstance(data, bytes):
                 yield data.decode("utf-8", "ignore")
+
+
+# Боты кодируют callback-данные как «префикс:значение» (aiogram CallbackData),
+# это не пароль. Настоящие токены и ключи в них по-прежнему ловятся.
+_CALLBACK_IGNORED = {"possible_password"}
+
+
+def _callback_has_credentials(msg: Any) -> bool:
+    return any(set(redact.detect(t)) - _CALLBACK_IGNORED for t in _callback_data(msg) if t)
 
 
 def is_sensitive(msg: Any) -> bool:
@@ -68,7 +84,11 @@ def is_sensitive(msg: Any) -> bool:
 
 
 def has_credentials(msg: Any) -> bool:
-    return has_table_secret(msg) or any(redact.detect(t) for t in message_texts(msg) if t)
+    return (
+        has_table_secret(msg)
+        or any(redact.detect(t) for t in message_texts(msg) if t)
+        or _callback_has_credentials(msg)
+    )
 
 
 def deny_if_sensitive(msgs: Any, action: str) -> None:
