@@ -36,7 +36,7 @@ def test_same_names():
 
 
 # Свои необязательные параметры поверх совместимых: старые вызовы работают как раньше.
-EXTRA_PARAMS = {"send_file": {"reply_to", "base64", "filename", "upload_id"}, "send_album": {"reply_to", "upload_ids"}}
+EXTRA_PARAMS = {"send_file": {"reply_to", "base64", "filename", "upload_id", "as_document"}, "send_album": {"reply_to", "upload_ids"}}
 # Стали необязательными (второй источник файла): старые вызовы их по-прежнему передают.
 RELAXED_REQUIRED = {"send_file": {"file_path"}, "send_album": {"file_paths"}}
 

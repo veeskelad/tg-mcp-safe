@@ -80,10 +80,10 @@ async def test_base64_png_sent_and_cleaned(env, monkeypatch):
     seen = {}
     real = media._send_one
 
-    async def spy(cl, ent, path, caption, reply_to=None):
+    async def spy(cl, ent, path, caption, reply_to=None, as_document=False):
         seen["path"] = path
         assert path.read_bytes() == PNG
-        return await real(cl, ent, path, caption, reply_to)
+        return await real(cl, ent, path, caption, reply_to, as_document)
 
     monkeypatch.setattr(media, "_send_one", spy)
     r = _j(await media.send_file(chat_id="me", base64=b64.b64encode(PNG).decode(), filename="../../menu.jpg",
