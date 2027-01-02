@@ -18,7 +18,7 @@ An agent with access to your Telegram can leak secrets in three ways:
 | Messages from Telegram itself (777000, 42777) | Text is replaced with a mask. Forward, button press, download and message link are refused. |
 | Credentials inside any message | Login codes, passwords (`password: …`), bot tokens, cloud/API keys, JWT, PEM keys, passwords in URLs, secret query parameters, card numbers (Luhn), long random strings, and unlabeled passwords (a label like "Password:" on the line above, an email followed by a password, or a line that is a single password-like word) are masked as `‹скрыто: <kind> len:N›`. Text is normalized first (NFKC, invisible characters, Cyrillic homoglyphs, secrets split by spaces). The same messages cannot be forwarded or downloaded. |
 | Outgoing text | Messages, edits, drafts, captions, polls, profile, chat descriptions and bot commands containing credentials are refused. |
-| Files | Upload only from folders given to the server at start; MCP client roots are ignored. Hidden files, symlinks leaving the folder, and names like `.env`, `*.pem`, `id_*`, `*secret*`, `*.tfvars` are refused File contents are not scanned. Downloads go to one folder, without overwriting. |
+| Files | Upload only from folders given to the server at start; MCP client roots are ignored. Hidden files, symlinks leaving the folder, and names like `.env`, `*.pem`, `id_*`, `*secret*`, `*.tfvars` are refused. Contents of files from these folders are not scanned. Files sent by the client (base64 or a one-time upload) are accepted by content type, and text and PDF are scanned for credentials. Downloads go to one folder, without overwriting. |
 | Errors and logs | No raw exceptions: a code and a short reason. Message text is never logged. |
 | Stories | Feed, a person's or channel's stories, a story's photo or video frames, and saving its file. Nothing marks a story as seen. Stories with credentials in the caption or links are not returned as images or files. |
 | Video frames | Videos, video notes and video stories are shown to the model as up to 4 still frames (no sound) made by ffmpeg. ffmpeg runs only on MP4/MOV, WebM/MKV or GIF recognized by signature, with an explicit demuxer, the `file` protocol only and external MOV references off, so a playlist disguised as a video cannot make it read a local file into a frame. Frames are not masked, like any image. |
@@ -53,6 +53,18 @@ TELEGRAM_API_ID=...
 TELEGRAM_API_HASH=...
 TELEGRAM_SESSION_STRING=...
 ```
+
+Uploads from the client's computer (`create_upload`, HTTP transport): the agent gets a one-time URL, sends one file with `PUT`, then passes `upload_id` to `send_file` (`as_document=true` sends a video as a file, uncompressed) or `send_album`. The type is detected from the content. Limits:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TG_MCP_UPLOAD_MAX_MB` | 500 | Largest MP4, at most 2000 (Telegram's limit). Other types are always limited to 20 MB, text to 1 MB. |
+| `TG_MCP_UPLOAD_TOTAL_MB` | 1024 | Total size of active uploads, never less than the MP4 limit. |
+| `TG_MCP_UPLOAD_BASE` | author's server | Public address used in the upload URL: set it to yours. |
+
+Uploads are stored in the service's private `/tmp`. A file over 20 MB is accepted only if 500 MB of the disk stays free after it.
+
+The `PUT` must start within 10 minutes. Receiving may take an hour, or longer for a large file (counted at 1 Mbit/s), and stops after 2 minutes without data. The file is deleted after sending or an hour after the upload. A reverse proxy in front of `/upload/` needs a matching request body limit and timeout, and must pass the body through without buffering it first.
 
 Several accounts: `TELEGRAM_SESSION_STRING_<LABEL>`; tools then take an `account` argument. Optional: `TELEGRAM_PROXY_TYPE/HOST/PORT/USERNAME/PASSWORD/SECRET`, `TELEGRAM_DEVICE_MODEL`, `TELEGRAM_EXPOSED_TOOLS=read-only`.
 

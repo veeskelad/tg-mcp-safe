@@ -46,6 +46,30 @@ def clean_name(name: str) -> str:
     return base[:100] or "file"
 
 
+# Сигнатуры содержимого: расширение берётся отсюда, а не из присланного имени.
+_MAGIC = [
+    (b"\xff\xd8\xff", ".jpg"),
+    (b"\x89PNG\r\n\x1a\n", ".png"),
+    (b"GIF87a", ".gif"),
+    (b"GIF89a", ".gif"),
+    (b"%PDF-", ".pdf"),
+]
+SIGNATURE_LEN = 12  # столько первых байт хватает sniff_signature
+
+
+def sniff_signature(head: bytes) -> str | None:
+    """Расширение по первым байтам файла или None (текст или неизвестный тип)."""
+    for sig, ext in _MAGIC:
+        if head.startswith(sig):
+            return ext
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    # Первые байты — размер блока ftyp (десятки байт). Текст вида «xxxxftyp…» сюда не попадает и проверяется на креды.
+    if head[:2] == b"\x00\x00" and head[4:8] == b"ftyp":
+        return ".mp4"
+    return None
+
+
 class FileGuard:
     def __init__(self, roots: list[str], download_dir: str | None):
         self.roots = [Path(r).expanduser().resolve(strict=True) for r in roots if r]

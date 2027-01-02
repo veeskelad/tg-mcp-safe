@@ -20,7 +20,7 @@ from telethon import errors as tg_errors, events, functions, types, utils
 from .. import app, uploads, video
 from ..app import Rich, client, tool
 from ..guard import redact
-from ..guard.files import _TEXT_EXT, check_name, clean_name
+from ..guard.files import SIGNATURE_LEN, _TEXT_EXT, check_name, clean_name, sniff_signature
 from ..guard.errors import GuardError
 from ..guard.messages import check_outgoing, deny_if_sensitive, is_service_sender
 from ..serialize import media as media_info, resolve
@@ -94,24 +94,11 @@ def check_reply_to(reply_to: Any) -> int | None:
 
 MAX_BASE64_UPLOAD = 1024 * 1024
 
-# Сигнатуры содержимого: расширение берётся отсюда, а не из присланного имени.
-_MAGIC = [
-    (b"\xff\xd8\xff", ".jpg"),
-    (b"\x89PNG\r\n\x1a\n", ".png"),
-    (b"GIF87a", ".gif"),
-    (b"GIF89a", ".gif"),
-    (b"%PDF-", ".pdf"),
-]
-
 
 def _sniff(data: bytes) -> str | None:
-    for sig, ext in _MAGIC:
-        if data.startswith(sig):
-            return ext
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
-    if data[4:8] == b"ftyp":
-        return ".mp4"
+    ext = sniff_signature(data)
+    if ext:
+        return ext
     if b"\x00" not in data:
         try:
             data.decode("utf-8")
@@ -142,13 +129,8 @@ def stage_base64(b64: str, filename: str, tmp: str) -> Path:
     return stage_bytes(data, filename, tmp)
 
 
-def stage_bytes(data: bytes, filename: str | None, tmp: str) -> Path:
-    """Общая проверка присланного файла (base64 или create_upload): тип по содержимому, чистое имя, креды."""
-    ext = _sniff(data)
-    if ext is None:
-        raise GuardError("unsupported_type", "принимаются только JPEG, PNG, GIF, WebP, PDF, MP4 и текст UTF-8")
-    if ext in _TEXT_EXT and len(data) > MAX_BASE64_UPLOAD:
-        raise GuardError("too_large", "текстовый файл больше 1 МБ не проверить на креды")
+def _safe_name(filename: str | None, ext: str) -> str:
+    """Чистое имя с расширением по содержимому; имя, похожее на файл с секретами, — отказ."""
     check_name(Path(str(filename or "file").replace("\\", "/")).name)  # до очистки: «.env» не должно стать «env.txt»
     name = clean_name(filename or "file")
     stem, given = Path(name).stem or "file", Path(name).suffix.lower()
@@ -158,6 +140,32 @@ def stage_bytes(data: bytes, filename: str | None, tmp: str) -> Path:
         ext = ".jpeg"
     name = stem + ext
     check_name(name)
+    return name
+
+
+def stage_upload(src: Path, filename: str | None, tmp: str) -> Path:
+    """Файл create_upload под чистым именем. MP4 уходит с диска по ссылке, без чтения в память;
+    остальные типы (до 20 МБ) читаются и проходят stage_bytes с проверкой на креды."""
+    with open(src, "rb") as f:
+        ext = sniff_signature(f.read(SIGNATURE_LEN))
+    if ext != ".mp4":
+        if src.stat().st_size > uploads.MAX_UPLOAD:
+            raise GuardError("too_large", "больше 20 МБ принимаются только MP4")
+        return stage_bytes(src.read_bytes(), filename, tmp)
+    path = Path(tmp) / _safe_name(filename, ext)
+    path.symlink_to(src.resolve())
+    return path
+
+
+def stage_bytes(data: bytes, filename: str | None, tmp: str) -> Path:
+    """Общая проверка присланного файла (base64 или create_upload): тип по содержимому, чистое имя, креды."""
+    ext = _sniff(data)
+    if ext is None:
+        raise GuardError("unsupported_type", "принимаются только JPEG, PNG, GIF, WebP, PDF, MP4 и текст UTF-8")
+    if ext in _TEXT_EXT and len(data) > MAX_BASE64_UPLOAD:
+        raise GuardError("too_large", "текстовый файл больше 1 МБ не проверить на креды")
+    name = _safe_name(filename, ext)
+    ext = Path(name).suffix
     text = None
     if ext == ".pdf":
         text, _, err = _pdf_text(data)
@@ -174,13 +182,16 @@ def stage_bytes(data: bytes, filename: str | None, tmp: str) -> Path:
     return path
 
 
-async def _send_one(cl: Any, ent: Any, path: Path, caption: str | None, reply_to: int | None = None) -> Any:
-    """Видео уходит с размерами, длительностью и превью.
+async def _send_one(cl: Any, ent: Any, path: Path, caption: str | None, reply_to: int | None = None,
+                    as_document: bool = False) -> Any:
+    """Видео уходит с размерами, длительностью и превью; as_document — любой файл документом, без них.
 
     Без hachoir Telethon ставит видео DocumentAttributeVideo(0, 1, 1), и Telegram на телефоне
     растягивает кадр. Если ffprobe не разобрал файл, отправляем как раньше.
     """
     rt = {"reply_to": reply_to} if reply_to else {}
+    if as_document:
+        return await cl.send_file(ent, str(path), caption=caption, force_document=True, **rt)
     if not _is_video_path(path):
         return await cl.send_file(ent, str(path), caption=caption, **rt)
     meta = await asyncio.to_thread(video.probe, path)
@@ -214,15 +225,21 @@ async def _send_paths(chat_id: int | str, paths: list[str], caption: str | None,
 
 @tool(destructive=True)
 async def send_file(chat_id: int | str, file_path: str | list[str] = None, caption: str = None, account: str = None,
-                    reply_to: int = None, base64: str = None, filename: str = None, upload_id: str = None) -> str:
+                    reply_to: int = None, base64: str = None, filename: str = None, upload_id: str = None,
+                    as_document: bool = False) -> str:
     """Send a file to a chat. Source is exactly one of: file_path (server's allowed folders; a list of 2-10 paths
-    is sent as an album), base64 + filename (up to 1 MB decoded) or upload_id from create_upload (up to 20 MB).
-    Accepted: JPEG/PNG/GIF/WebP/PDF/MP4/UTF-8 text, type is checked by content.
+    is sent as an album), base64 + filename (up to 1 MB decoded) or upload_id from create_upload (MP4 up to 500 MB
+    by default, other types up to 20 MB). Accepted: JPEG/PNG/GIF/WebP/PDF/MP4/UTF-8 text, type is checked by content.
+    as_document: send as a file without compression, video player attributes or preview (not for albums).
+    Sending a large upload takes minutes and goes on if the call times out: retry says upload_busy while it runs,
+    not_found after it is sent, so check the chat before uploading again.
     reply_to: message id to reply to, or a forum topic id to post into that topic.
     Returns JSON: ok, message_id(s)."""
     if sum(x is not None for x in (file_path, base64, upload_id)) != 1:
         raise GuardError("bad_request", "нужен ровно один источник: file_path, base64 или upload_id")
     if isinstance(file_path, list):
+        if as_document:
+            raise GuardError("bad_request", "as_document не работает для альбома: отправьте файлы по одному")
         return await _send_paths(chat_id, file_path, caption, account, reply_to)
     check_outgoing(caption, field="подпись")
     reply_to = check_reply_to(reply_to)
@@ -232,37 +249,35 @@ async def send_file(chat_id: int | str, file_path: str | list[str] = None, capti
             path = stage_base64(base64, filename, tmp)
             cl = client(account)
             ent = await resolve(cl, chat_id)
-            sent = await _send_one(cl, ent, path, caption, reply_to)
+            sent = await _send_one(cl, ent, path, caption, reply_to, as_document)
             return {"ok": True, "chat_id": chat_id, "file": path.name, **_ids(sent)}
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     if upload_id is not None:
-        return await _send_uploads(chat_id, [upload_id], caption, account, reply_to)
+        return await _send_uploads(chat_id, [upload_id], caption, account, reply_to, as_document)
     path = app.files.resolve_upload(file_path)
     cl = client(account)
     ent = await resolve(cl, chat_id)
-    sent = await _send_one(cl, ent, Path(path), caption, reply_to)
+    sent = await _send_one(cl, ent, Path(path), caption, reply_to, as_document)
     return {"ok": True, "chat_id": chat_id, "file": path.name, **_ids(sent)}
 
 
 async def _send_uploads(chat_id: int | str, ids: list[str], caption: str | None, account: str | None,
-                        reply_to: int | None) -> dict:
+                        reply_to: int | None, as_document: bool = False) -> dict:
     """Отправить файлы загрузок create_upload; загрузки удаляются только после успешной отправки."""
     if not ids or len(ids) > 10 or len(set(ids)) != len(ids):
         raise GuardError("bad_request", "upload_ids: от 1 до 10 разных id")
     check_outgoing(caption, field="подпись")
     reply_to = check_reply_to(reply_to)
-    tmp = tempfile.mkdtemp(prefix="tgmcp-up-")
-    try:
+    with uploads.hold(ids) as slots, tempfile.TemporaryDirectory(prefix="tgmcp-up-") as tmp:
         paths = []
-        for i, uid in enumerate(ids):
-            slot, data = uploads.take(uid)
+        for i, slot in enumerate(slots):
             sub = Path(tmp) / str(i); sub.mkdir()
-            paths.append(stage_bytes(data, slot.filename, str(sub)))
+            paths.append(stage_upload(slot.path, slot.filename, str(sub)))
         cl = client(account)
         ent = await resolve(cl, chat_id)
         if len(paths) == 1:
-            sent = await _send_one(cl, ent, paths[0], caption, reply_to)
+            sent = await _send_one(cl, ent, paths[0], caption, reply_to, as_document)
         else:
             sent = await cl.send_file(ent, [str(p) for p in paths], caption=caption,
                                       **({"reply_to": reply_to} if reply_to else {}))
@@ -271,8 +286,6 @@ async def _send_uploads(chat_id: int | str, ids: list[str], caption: str | None,
         out = {"ok": True, "chat_id": chat_id, **_ids(sent)}
         out["files" if len(paths) > 1 else "file"] = len(paths) if len(paths) > 1 else paths[0].name
         return out
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 @tool(destructive=True)
@@ -294,10 +307,11 @@ async def send_album(chat_id: int | str, file_paths: list[str] = None, caption: 
 
 @tool(idempotent=False, open_world=False)
 async def create_upload(filename: str = None) -> str:
-    """Get a one-time URL to upload one file (up to 20 MB) with HTTP PUT (raw bytes as the request body), e.g.
-    curl -T file.png "<url>". The URL works once within 10 minutes. Then pass upload_id to send_file (upload_id)
-    or send_album (upload_ids). The file is deleted after sending or after 1 hour.
-    Returns JSON: upload_id, url, method, max_bytes, expires_in_sec."""
+    """Get a one-time URL to upload one file (MP4 up to max_bytes_mp4, 500 MB by default; other types up to 20 MB)
+    with HTTP PUT (raw bytes as the request body), e.g. curl -T file.mp4 "<url>". The URL works once; the PUT must
+    start within 10 minutes, a large file may then take over an hour. Then pass upload_id to send_file (upload_id,
+    as_document=true to send a video uncompressed) or send_album (upload_ids). The file is deleted after sending or
+    1 hour after the upload. Returns JSON: upload_id, url, method, max_bytes, max_bytes_mp4, expires_in_sec."""
     return uploads.create(filename)
 
 
